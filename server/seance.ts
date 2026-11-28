@@ -53,11 +53,22 @@ type LarkWSClient = InstanceType<LarkModule["WSClient"]>;
 let larkClient: LarkClient | null = null;
 let wsClient: LarkWSClient | null = null;
 let paseoApi: PaseoApi | null = null;
-let binding: SeanceBinding | null = null;
+// announceId / announcedAt：本机降灵公告的 message_id 和发送时间（毫秒），用于判断是否已被别处的降灵取代。
+// 升级前留下的绑定没有这两项，不参与让位判断。
+type Binding = SeanceBinding & { announceId?: string; announcedAt?: string };
+let binding: Binding | null = null;
 let unsubscribeTimeline: (() => void) | null = null;
 let unsubscribeDirectory: (() => void) | null = null;
 let directoryWatchStarted = false;
 let forwardedTurns = 0;
+
+const ANNOUNCE_PREFIX = "🔮 已降灵：";
+// 绑定的 agent 已不可用（删除、归档、provider 已卸载）时 daemon 报的错
+const AGENT_GONE = /not found|archived|unknown agent|no such|unavailable provider/i;
+const OWNERSHIP_CHECK_MS = 2 * 60 * 1000;
+let ownershipTimer: ReturnType<typeof setInterval> | null = null;
+// 让位检查的扫描起点（秒）：每次只扫上次检查之后的消息
+let ownershipCheckedFrom: string | null = null;
 
 // 一个 turn 内 assistant_message 可能增量推送，按 messageId 聚合，turn 结束时一次性发出
 let turnTexts = new Map<string, string>();
@@ -128,6 +139,74 @@ async function sendToFeishu(text: string): Promise<void> {
   }
 }
 
+// 降灵公告用纯文本消息发：其余消息都是卡片，而消息列表接口读不到 2.0 卡片的正文，
+// 只有文本公告能被其他 daemon 可靠认出来。
+async function announceSeance(title: string): Promise<{ id: string; at: string } | null> {
+  const text = `${ANNOUNCE_PREFIX}${title}`;
+  if (!larkClient || !config) {
+    log("[dry-run] would announce:", text);
+    return null;
+  }
+  try {
+    const res = await larkClient.im.message.create({
+      params: { receive_id_type: "chat_id" },
+      data: { receive_id: config.chatId, msg_type: "text", content: JSON.stringify({ text }) },
+    });
+    const id = res.data?.message_id;
+    const at = res.data?.create_time;
+    return id && at ? { id, at } : null;
+  } catch (error) {
+    console.error("[feishu-seance] feishu announce failed:", error);
+    return null;
+  }
+}
+
+// 多台 daemon 共用一个 bot 时，各自的本地绑定互相看不见，飞书又把入站消息随机投给其中一条长连接。
+// 所以以群里最新的降灵公告为准：出现比本机更新的公告，本机就让位（归位并断开长连接）。
+// 查询出错时不让位，宁可照旧转发，也不误断。
+async function yieldIfSuperseded(note = ""): Promise<boolean> {
+  const current = binding;
+  if (!current?.announceId || !current.announcedAt || !larkClient || !config) return false;
+  const from = ownershipCheckedFrom ?? String(Math.floor(Number(current.announcedAt) / 1000));
+  let checkedUntil = from;
+  let newerTitle: string | null = null;
+  try {
+    let pageToken: string | undefined;
+    do {
+      const res = await larkClient.im.message.list({
+        params: {
+          container_id_type: "chat",
+          container_id: config.chatId,
+          start_time: from,
+          sort_type: "ByCreateTimeAsc",
+          page_size: 50,
+          page_token: pageToken,
+        },
+      });
+      for (const m of res.data?.items ?? []) {
+        if (m.create_time) checkedUntil = String(Math.floor(Number(m.create_time) / 1000));
+        if (m.sender?.id !== config.appId || m.msg_type !== "text" || m.message_id === current.announceId) continue;
+        // 同一毫秒的两条公告按 message_id 定先后，保证两台机器判断一致、只有一台让位
+        const t = Number(m.create_time);
+        const mine = Number(current.announcedAt);
+        if (t < mine || (t === mine && (m.message_id ?? "") < current.announceId)) continue;
+        const text: string = JSON.parse(m.body?.content ?? "{}").text ?? "";
+        if (text.startsWith(ANNOUNCE_PREFIX)) newerTitle = text.slice(ANNOUNCE_PREFIX.length);
+      }
+      pageToken = res.data?.has_more ? res.data.page_token : undefined;
+    } while (pageToken && newerTitle === null);
+  } catch (error) {
+    log("ownership check failed:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
+  if (binding !== current) return false;
+  ownershipCheckedFrom = checkedUntil;
+  if (newerTitle === null) return false;
+  log("superseded by a newer séance, yielding:", newerTitle);
+  releaseBinding(`${current.title ?? current.agentId} 已被新的降灵（${newerTitle}）取代${note}`);
+  return true;
+}
+
 function onStreamEvent(stream: PaseoAgentTimelineEvent) {
   const event = stream.event;
   switch (event.type) {
@@ -181,6 +260,7 @@ function releaseBinding(reason?: string): boolean {
   unsubscribeTimeline?.();
   unsubscribeTimeline = null;
   binding = null;
+  ownershipCheckedFrom = null;
   saveState();
   disconnectFeishuWs();
   void sendToFeishu(reason ? `🕊️ 已归位：${reason}` : "🕊️ 已归位");
@@ -242,7 +322,7 @@ async function dropBindingIfGone() {
   } catch (error) {
     if (binding?.agentId !== current.agentId) return;
     const message = error instanceof Error ? error.message : String(error);
-    if (/not found|archived|unknown agent|no such/i.test(message)) {
+    if (AGENT_GONE.test(message)) {
       log("bound agent refresh said gone, unbinding:", message);
       releaseBinding("会话已关闭");
     } else {
@@ -253,7 +333,9 @@ async function dropBindingIfGone() {
 
 // 下载飞书消息里的图片，连同文本一起发给绑定的 agent
 async function forwardToAgent(text: string, imageKeys: string[], messageId: string) {
-  if (!binding || !paseoApi || !larkClient) return;
+  const current = binding;
+  if (!current || !paseoApi || !larkClient) return;
+  let sending = false;
   try {
     const images: Array<{ data: string; mimeType: string }> = [];
     for (const imageKey of imageKeys) {
@@ -269,12 +351,26 @@ async function forwardToAgent(text: string, imageKeys: string[], messageId: stri
       images.push({ data: buf.toString("base64"), mimeType });
     }
     const prompt = text || "（飞书发来图片）";
+    // 下载图片期间可能已归位或改绑，别把消息发给已经不在通灵的会话
+    if (binding !== current) {
+      await sendToFeishu("通灵已变更，这条消息没送达，请重发");
+      return;
+    }
+    sending = true;
     await paseoApi.agents
-      .ref(binding.agentId)
+      .ref(current.agentId)
       .send(prompt, images.length > 0 ? { images } : undefined);
-    await sendToFeishu(`✅ 已送达 ${binding.title ?? binding.agentId}${images.length > 0 ? `（含 ${images.length} 张图片）` : ""}`);
+    await sendToFeishu(`✅ 已送达 ${current.title ?? current.agentId}${images.length > 0 ? `（含 ${images.length} 张图片）` : ""}`);
   } catch (error) {
-    await sendToFeishu(`❌ 送达失败：${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    // 绑定的会话已经用不了了，留着绑定只会让之后每条消息都失败；
+    // 但送达期间若已改绑，失败的是旧会话，不能连累新绑定
+    if (sending && AGENT_GONE.test(message) && binding === current) {
+      log("bound agent unusable on send, unbinding:", message);
+      releaseBinding(`会话已失效，消息未送达（${message}）`);
+      return;
+    }
+    await sendToFeishu(`❌ 送达失败：${message}`);
   }
 }
 
@@ -312,6 +408,8 @@ async function onFeishuMessage(data: {
       log("rejected message from non-whitelisted chat:", chatId);
       return;
     }
+    // 本机若已被别处的降灵取代，这条消息是飞书误投过来的，转不出去，只能提示重发
+    if (await yieldIfSuperseded("；刚才这条消息没送达，请重发")) return;
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
     const content = data.message?.content ?? "{}";
@@ -380,9 +478,13 @@ function connectFeishuWs() {
   });
   void wsClient.start({ eventDispatcher: dispatcher });
   log("feishu websocket client started");
+  // 定时自检：被取代后尽快断开，别等误投的消息来了才发现
+  ownershipTimer = setInterval(() => void yieldIfSuperseded(), OWNERSHIP_CHECK_MS);
 }
 
 function disconnectFeishuWs() {
+  if (ownershipTimer) clearInterval(ownershipTimer);
+  ownershipTimer = null;
   if (!wsClient) return;
   // close() 是 1.73+ 才有的公开方法；防御一下旧版 SDK
   const closable = wsClient as unknown as { close?: (params?: { force?: boolean }) => void };
@@ -408,11 +510,23 @@ export function handleBind(
   { paseo }: PluginHandlerContext,
 ): RpcOutput<typeof seanceBind> {
   ensureSession(paseo);
-  binding = { agentId: input.agentId, workspaceId: input.workspaceId, title: input.title, boundAt: new Date().toISOString() };
+  const next: Binding = {
+    agentId: input.agentId,
+    workspaceId: input.workspaceId,
+    title: input.title,
+    boundAt: new Date().toISOString(),
+  };
+  binding = next;
+  ownershipCheckedFrom = null;
   saveState();
   subscribeBoundAgent();
   connectFeishuWs();
-  void sendToFeishu(`🔮 已降灵：${input.title ?? input.agentId}`);
+  void announceSeance(input.title ?? input.agentId).then((sent) => {
+    if (!sent || binding !== next) return;
+    next.announceId = sent.id;
+    next.announcedAt = sent.at;
+    saveState();
+  });
   return { ok: true, configured: config !== null };
 }
 

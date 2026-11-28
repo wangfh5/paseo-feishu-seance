@@ -81,7 +81,7 @@ Reload after changing the config: `paseo plugin reload feishu-seance`.
 
 ### Multiple daemons
 
-You can install the plugin on several daemons with the same bot. Feishu's long connection is **cluster mode, not broadcast**: when several clients share one app, each inbound event is delivered to a *random* one of them. The plugin therefore only holds a connection while channeled (降灵) — an idle daemon stays offline and can no longer swallow prompts meant for the channeled one. Discipline is still the protocol for the remaining race: 归位 the current session before channeling another daemon's session, or both hold connections and inbound prompts split randomly between them.
+You can install the plugin on several daemons with the same bot. Feishu's long connection is **cluster mode, not broadcast**: when several clients share one app, each inbound event is delivered to a *random* one of them. The plugin therefore only holds a connection while channeled (降灵) — an idle daemon stays offline and can no longer swallow prompts meant for the channeled one. Channeling a session on another daemon takes over: the bot's latest 🔮 已降灵 announcement (sent as plain text) marks the current séance, and a daemon that finds a newer announcement than its own yields — it 归位s and drops its connection. It checks every two minutes and before forwarding each message; a message Feishu hands to the superseded daemon in between is not delivered, and the bot says so and asks you to resend. A séance bound before this check existed does not yield until you channel it again.
 
 ## Known limitations
 
