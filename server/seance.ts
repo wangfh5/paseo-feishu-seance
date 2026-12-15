@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type * as Lark from "@larksuiteoapi/node-sdk";
+import { loadFeishuConfig, resolveConfigPath } from "./config";
 import { seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -40,11 +41,9 @@ interface FeishuConfig {
 // 没有配置时进入 dry-run：出站消息只写插件日志，入站长连接不启动。
 const dataDir = join(homedir(), ".paseo");
 const legacyConfigPath = join(dataDir, "feishu-relay.config.json");
-const configPath =
-  process.env.FEISHU_SEANCE_CONFIG ??
-  (existsSync(join(dataDir, "feishu-seance.config.json"))
-    ? join(dataDir, "feishu-seance.config.json")
-    : legacyConfigPath);
+const configPath = resolveConfigPath(
+  process.env.FEISHU_SEANCE_CONFIG, join(dataDir, "feishu-seance.config.json"), legacyConfigPath, existsSync,
+);
 const statePath = join(dirname(configPath), "feishu-seance.state.json");
 
 let config: FeishuConfig | null = null;
@@ -78,19 +77,8 @@ function log(...args: unknown[]) {
   console.log("[feishu-seance]", ...args);
 }
 
-function loadConfig(): FeishuConfig | null {
-  try {
-    if (!existsSync(configPath)) return null;
-    const raw = JSON.parse(readFileSync(configPath, "utf8"));
-    if (!raw.appId || !raw.appSecret || !raw.chatId) {
-      log("config missing appId/appSecret/chatId, dry-run mode");
-      return null;
-    }
-    return raw as FeishuConfig;
-  } catch (error) {
-    console.error("[feishu-seance] failed to read config:", error);
-    return null;
-  }
+function readConfigFile(): unknown {
+  return JSON.parse(readFileSync(configPath, "utf8"));
 }
 
 function loadState() {
@@ -499,7 +487,7 @@ function disconnectFeishuWs() {
 
 // 模块加载时初始化一次（插件子进程随 contribute 一起求值）。
 // 有持久化绑定（daemon/插件重启恢复）时立即重连长连接。
-config = loadConfig();
+config = loadFeishuConfig(configPath, readConfigFile);
 ensureLarkClient();
 loadState();
 if (binding) connectFeishuWs();
