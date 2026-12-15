@@ -78,10 +78,14 @@ function log(...args: unknown[]) {
   console.log("[feishu-seance]", ...args);
 }
 
+function readConfigFile(): unknown {
+  return JSON.parse(readFileSync(configPath, "utf8"));
+}
+
 function loadConfig(): FeishuConfig | null {
   try {
     if (!existsSync(configPath)) return null;
-    const raw = JSON.parse(readFileSync(configPath, "utf8"));
+    const raw = readConfigFile() as FeishuConfig;
     if (!raw.appId || !raw.appSecret || !raw.chatId) {
       log("config missing appId/appSecret/chatId, dry-run mode");
       return null;
