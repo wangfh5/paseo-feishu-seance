@@ -1,3 +1,4 @@
+import { questionPrompt } from "./questions";
 import { mobileCards, toolPrompt, type Request } from "./approvals";
 import { dispatchCommand } from "./commands";
 import { controlGate, type Control, type Incoming } from "./control";
@@ -39,6 +40,7 @@ interface FeishuConfig {
   allowedChatIds?: string[];
   /** Explicit opt-in for single-use tool decisions from the target private chat. */
   allowMobileApprovals?: boolean;
+  allowMobileQuestions?: boolean;
 }
 
 // 配置默认放 ~/.paseo/feishu-seance.config.json（插件子进程 cwd 是 "/"，不能用相对路径），
@@ -167,7 +169,9 @@ const cards = mobileCards({
 });
 
 async function notifyRequest(active: Binding, request: Request) {
-  const prompt = config?.allowMobileApprovals === true ? toolPrompt(request) : null;
+  const prompt = request.kind === "question"
+    ? (config?.allowMobileQuestions === true ? questionPrompt(request) : null)
+    : (config?.allowMobileApprovals === true ? toolPrompt(request) : null);
   if (config && privatePeer && prompt && await cards.show(active, request, prompt, config.chatId, privatePeer)) return;
   if (binding === active) {
     const hint = prompt && !privatePeer ? "先在私聊中发一条消息验证身份，后续请求可在卡片中操作。" : "";

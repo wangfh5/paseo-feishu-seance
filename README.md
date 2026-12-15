@@ -90,7 +90,7 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 - After a plugin reload or daemon restart, the timeline and archive watches are rebuilt lazily on the first RPC (the pill's sync loop triggers it within 5 s; re-channeling works too). Turns completed in that gap are not pushed.
 - The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/status`, get no reply.
 - Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. There is **no `message_id` dedup yet** — a stale message can arrive as a fresh prompt after recovery.
-- Permissions stay in Paseo by default. With mobile approvals enabled, requests with custom actions, questions and plan reviews still require the desktop client.
+- Permissions stay in Paseo by default. With mobile approvals enabled, requests with custom actions and plan reviews still require the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
 
 ## Tests
@@ -104,6 +104,12 @@ Keep `allowMobileApprovals` off unless the configured chat is your own private c
 Subscribe to the **card interaction callback** (`card.action.trigger`) using the long connection in Feishu's Events and Callbacks settings, and publish the change. Set `"allowMobileApprovals": true`, reload the plugin and send a private message (for example, `/status`) so the plugin can verify your Feishu identity.
 
 On an eligible request, tap **允许一次** (allow once) or **拒绝** (deny) on the original card within five minutes. Review unclear requests in Paseo. The card is tied to the verified operator, private chat, original message and current binding. Decisions never update the permission policy. Reloading invalidates pending cards.
+
+## Optional question cards
+
+Set `"allowMobileQuestions": true` independently of tool approvals. Use the same callback subscription and private-message setup above. Each pending request gets a separate card. You can answer or skip them in any order. A single request containing several questions is submitted as one form. **跳过本组** dismisses the whole request. Optional questions may be left blank.
+
+Select the visible options or type into **其他** when free text is allowed. Custom text replaces a single choice and supplements multiple selections. Secret, unsupported or oversized forms stay in Paseo.
 
 ## Dev notes (battle scars)
 
