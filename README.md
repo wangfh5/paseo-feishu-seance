@@ -83,6 +83,8 @@ Reload after changing the config: `paseo plugin reload feishu-seance`.
 
 You can install the plugin on several daemons with the same bot. Feishu's long connection is **cluster mode, not broadcast**: when several clients share one app, each inbound event is delivered to a *random* one of them. The plugin therefore only holds a connection while channeled (降灵) — an idle daemon stays offline and can no longer swallow prompts meant for the channeled one. Channeling a session on another daemon takes over: the bot's latest 🔮 已降灵 announcement (sent as plain text) marks the current séance, and a daemon that finds a newer announcement than its own yields — it 归位s and drops its connection. It checks every two minutes and before forwarding each message; a message Feishu hands to the superseded daemon in between is not delivered, and the bot says so and asks you to resend. A séance bound before this check existed does not yield until you channel it again.
 
+In the configured private chat, send `/sessions` or `/switch` to list active sessions in the current workspace. Use `/switch <id>` with a listed ID or unique prefix. Switching leaves the previous agent running and moves future messages to the new session.
+
 ## Known limitations
 
 - After a plugin reload or daemon restart, the timeline and archive watches are rebuilt lazily on the first RPC (the pill's sync loop triggers it within 5 s; re-channeling works too). Turns completed in that gap are not pushed.

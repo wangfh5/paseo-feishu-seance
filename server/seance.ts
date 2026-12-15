@@ -2,6 +2,7 @@ import { dispatchCommand } from "./commands";
 import { controlGate, type Control, type Incoming } from "./control";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { sessions } from "./sessions";
 import { dirname, join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -447,6 +448,12 @@ async function onFeishuMessage(data: {
       status: {
         usage: "/status 查看当前通灵会话",
         run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
+      },
+      sessions: { usage: "/sessions 列出当前工作区会话", run: () => control(ctx => sessions(ctx, "", switchTo)) },
+      switch: {
+        usage: "/switch [会话ID] 列出或切换会话",
+        takesArgument: true,
+        run: id => control(ctx => sessions(ctx, id, switchTo)),
       },
     }, imageKeys.length > 0);
     if (reply !== undefined) {
