@@ -1,3 +1,8 @@
+import { questionPrompt } from "./questions";
+import { mobileCards, toolPrompt, type Request } from "./approvals";
+import { dispatchCommand } from "./commands";
+import { controlGate, type Control, type Incoming } from "./control";
+import { stopTurn } from "./stop";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,6 +38,10 @@ interface FeishuConfig {
   chatId: string;
   /** 只接受这些 chat_id 的入站消息；缺省时只接受 chatId 本身 */
   allowedChatIds?: string[];
+  /** Explicit opt-in for single-use tool decisions from the target private chat. */
+  allowMobileApprovals?: boolean;
+  allowMobileQuestions?: boolean;
+  allowProviderActions?: boolean;
 }
 
 // 配置默认放 ~/.paseo/feishu-seance.config.json（插件子进程 cwd 是 "/"，不能用相对路径），
@@ -135,7 +144,39 @@ async function sendToFeishu(text: string): Promise<void> {
       },
     });
   } catch (error) {
-    console.error("[feishu-seance] feishu send failed:", error);
+    console.error("[feishu-seance] feishu send failed:", error instanceof Error ? error.message : "unknown error");
+  }
+}
+
+// A card callback does not carry chat_type. Learn the peer only from an allowlisted p2p message.
+let privatePeer: string | undefined;
+const cards = mobileCards({
+  getBinding: () => binding,
+  getAgent: id => paseoApi?.agents.ref(id),
+  checkOwner: async () => !(await yieldIfSuperseded("", true)),
+  async send(card) {
+    if (!larkClient || !config) return;
+    const result = await larkClient.im.message.create({
+      params: { receive_id_type: "chat_id" },
+      data: { receive_id: config.chatId, msg_type: "interactive", content: JSON.stringify(card) },
+    });
+    return result.data?.message_id;
+  },
+  async update(message, text) {
+    if (!larkClient) return;
+    const card = { schema: "2.0", body: { elements: [{ tag: "div", text: { tag: "plain_text", content: text } }] } };
+    await larkClient.im.message.patch({ path: { message_id: message }, data: { content: JSON.stringify(card) } });
+  },
+});
+
+async function notifyRequest(active: Binding, request: Request) {
+  const prompt = request.kind === "question"
+    ? (config?.allowMobileQuestions === true ? questionPrompt(request) : null)
+    : (config?.allowMobileApprovals === true ? toolPrompt(request, config.allowProviderActions === true) : null);
+  if (config && privatePeer && prompt && await cards.show(active, request, prompt, config.chatId, privatePeer)) return;
+  if (binding === active) {
+    const hint = prompt && !privatePeer ? "先在私聊中发一条消息验证身份，后续请求可在卡片中操作。" : "";
+    await sendToFeishu(`⚠️ ${request.title ?? request.name}，请回 Paseo 处理。${hint}`);
   }
 }
 
@@ -156,7 +197,7 @@ async function announceSeance(title: string): Promise<{ id: string; at: string }
     const at = res.data?.create_time;
     return id && at ? { id, at } : null;
   } catch (error) {
-    console.error("[feishu-seance] feishu announce failed:", error);
+    console.error("[feishu-seance] feishu announce failed:", error instanceof Error ? error.message : "unknown error");
     return null;
   }
 }
@@ -164,9 +205,12 @@ async function announceSeance(title: string): Promise<{ id: string; at: string }
 // 多台 daemon 共用一个 bot 时，各自的本地绑定互相看不见，飞书又把入站消息随机投给其中一条长连接。
 // 所以以群里最新的降灵公告为准：出现比本机更新的公告，本机就让位（归位并断开长连接）。
 // 查询出错时不让位，宁可照旧转发，也不误断。
-async function yieldIfSuperseded(note = ""): Promise<boolean> {
+async function yieldIfSuperseded(note = "", requireProof = false): Promise<boolean> {
   const current = binding;
-  if (!current?.announceId || !current.announcedAt || !larkClient || !config) return false;
+  if (!current?.announceId || !current.announcedAt || !larkClient || !config) {
+    if (requireProof) throw new Error("Cannot verify the current séance");
+    return false;
+  }
   const from = ownershipCheckedFrom ?? String(Math.floor(Number(current.announcedAt) / 1000));
   let checkedUntil = from;
   let newerTitle: string | null = null;
@@ -183,6 +227,7 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
           page_token: pageToken,
         },
       });
+      if (requireProof && (!res.data || (res.code != null && res.code !== 0))) throw new Error("Ownership check failed");
       for (const m of res.data?.items ?? []) {
         if (m.create_time) checkedUntil = String(Math.floor(Number(m.create_time) / 1000));
         if (m.sender?.id !== config.appId || m.msg_type !== "text" || m.message_id === current.announceId) continue;
@@ -196,6 +241,7 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
       pageToken = res.data?.has_more ? res.data.page_token : undefined;
     } while (pageToken && newerTitle === null);
   } catch (error) {
+    if (requireProof) throw error;
     log("ownership check failed:", error instanceof Error ? error.message : String(error));
     return false;
   }
@@ -235,7 +281,10 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       break;
     }
     case "permission_requested":
-      void sendToFeishu(`⚠️ 有待批准：${event.request.title ?? event.request.name}，请回桌面处理`);
+      if (binding && stream.agentId === binding.agentId) void notifyRequest(binding, event.request);
+      break;
+    case "permission_resolved":
+      if (binding?.agentId === stream.agentId) cards.resolve(event.requestId);
       break;
     case "turn_failed":
       void sendToFeishu(`❌ 本轮出错：${event.error}`);
@@ -259,6 +308,7 @@ function releaseBinding(reason?: string): boolean {
   if (!binding) return false;
   unsubscribeTimeline?.();
   unsubscribeTimeline = null;
+  cards.clear();
   binding = null;
   ownershipCheckedFrom = null;
   saveState();
@@ -395,14 +445,20 @@ function parsePostContent(content: string): { text: string; imageKeys: string[] 
   return { text: texts.join("\n").trim(), imageKeys };
 }
 
+const runControl = controlGate();
+
 async function onFeishuMessage(data: {
   sender?: { sender_id?: { open_id?: string } };
-  message?: { chat_id?: string; content?: string; message_type?: string; message_id?: string };
+  message?: Incoming;
 }) {
-  log("inbound event:", JSON.stringify(data.message ?? {}).slice(0, 300));
+  // Keep private prompts out of logs.
+  log("inbound event:", data.message?.message_type);
   try {
-    const chatId = data.message?.chat_id;
-    if (!chatId || !config) return;
+    const message = data.message;
+    const chatId = message?.chat_id;
+    if (!message || !chatId || !config) return;
+    const target = config.chatId;
+    const original = binding;
     const allowed = config.allowedChatIds ?? [config.chatId];
     if (!allowed.includes(chatId)) {
       log("rejected message from non-whitelisted chat:", chatId);
@@ -410,6 +466,9 @@ async function onFeishuMessage(data: {
     }
     // 本机若已被别处的降灵取代，这条消息是飞书误投过来的，转不出去，只能提示重发
     if (await yieldIfSuperseded("；刚才这条消息没送达，请重发")) return;
+    if (message.chat_type === "p2p" && chatId === target && data.sender?.sender_id?.open_id) {
+      privatePeer = data.sender.sender_id.open_id;
+    }
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
     const content = data.message?.content ?? "{}";
@@ -428,13 +487,20 @@ async function onFeishuMessage(data: {
         return;
       }
     } catch {
-      log("failed to parse message content:", content.slice(0, 200));
+      log("failed to parse message content");
       return;
     }
-    if (text === "/status") {
-      await sendToFeishu(
-        binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
-      );
+    const control = (run: (context: Control) => Promise<string>) =>
+      runControl(message, target, paseoApi, original, () => original === binding, run);
+    const reply = await dispatchCommand(text, {
+      stop: { usage: "/stop 停止当前任务，保留通灵", run: () => control((ctx) => stopTurn(ctx)) },
+      status: {
+        usage: "/status 查看当前通灵会话",
+        run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
+      },
+    }, imageKeys.length > 0);
+    if (reply !== undefined) {
+      await sendToFeishu(reply);
       return;
     }
     if (!text && imageKeys.length === 0) {
@@ -459,6 +525,12 @@ function ensureLarkClient() {
     appId: config.appId,
     appSecret: config.appSecret,
     domain: LarkSdk.Domain.Feishu,
+    // The default SDK error logger can print Axios headers, bearer tokens and private card data.
+    logger: {
+      error: () => log("Feishu API request failed"),
+      warn: () => log("Feishu API warning"),
+      info() {}, debug() {}, trace() {},
+    },
   });
 }
 
@@ -466,10 +538,12 @@ function ensureLarkClient() {
 // 因此只在降灵期间持有连接——未降灵的 daemon 若常挂连接，会把本应发给
 // 已降灵 daemon 的消息吞掉（两台机器共用同一 bot 时必然踩中）。
 function connectFeishuWs() {
+  cards.clear(binding);
   if (wsClient || !config) return;
   const LarkSdk = loadLark();
   const dispatcher = new LarkSdk.EventDispatcher({}).register({
     "im.message.receive_v1": onFeishuMessage,
+    "card.action.trigger": cards.click,
   });
   wsClient = new LarkSdk.WSClient({
     appId: config.appId,

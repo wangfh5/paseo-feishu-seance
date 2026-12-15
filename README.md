@@ -76,8 +76,10 @@ Reload after changing the config: `paseo plugin reload feishu-seance`.
 
 1. Open an agent tab, **⌘K** → "通灵到飞书 (Feishu séance)". The bot confirms in Feishu (🔮 已降灵), and the "通灵中" pill appears on that session.
 2. Every completed turn is pushed to Feishu as a card.
-3. Reply in Feishu to steer the agent. Send `/status` to check the current channel.
+3. Reply in Feishu to steer the agent. Send `/help` to see the available commands or `/status` to check the current channel. Both work without interrupting a turn. Other slash commands and messages with images still go to the agent.
 4. Tap the pill to 归位, close/archive the channeled session, or channel another session to move the séance. Archiving the session (closing its window) also 归位 and the bot confirms in Feishu.
+
+Send `/stop` in the configured private chat to interrupt the current turn and keep the session connected. The daemon needs `paseo agent stop` on its PATH and the correct local `PASEO_HOME`. An idle session stays idle.
 
 ### Multiple daemons
 
@@ -88,8 +90,30 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 - After a plugin reload or daemon restart, the timeline and archive watches are rebuilt lazily on the first RPC (the pill's sync loop triggers it within 5 s; re-channeling works too). Turns completed in that gap are not pushed.
 - The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/status`, get no reply.
 - Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. There is **no `message_id` dedup yet** — a stale message can arrive as a fresh prompt after recovery.
-- Permission requests are push-only; approval still requires the desktop client.
+- Permissions stay in Paseo by default. Unsupported requests, including incomplete plans, require the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
+
+## Tests
+
+Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 22.18+ to check the command handlers offline.
+
+## Optional approval cards
+
+Keep `allowMobileApprovals` off unless the configured chat is your own private conversation. Anyone with access to that chat can respond to eligible tool requests if you enable it.
+
+Subscribe to the **card interaction callback** (`card.action.trigger`) using the long connection in Feishu's Events and Callbacks settings, and publish the change. Set `"allowMobileApprovals": true`, reload the plugin and send a private message (for example, `/status`) so the plugin can verify your Feishu identity.
+
+For ordinary tool requests the card shows **允许一次** (allow once) and **拒绝** (deny with an optional reason). Codex command and file requests also offer **拒绝并取消** (cancel). How a reason is used depends on the provider. The card may include the command, working directory and request description. Review unclear requests in Paseo.
+
+**Provider-defined actions** require both `allowMobileApprovals` and `allowProviderActions` to be true. This additional setting can expose lasting permissions such as OpenCode's *Always allow*. It also enables plan review when the provider includes the full plan and actions. The card preserves the original choices and requires confirmation. Leave this setting off for one-time approvals only.
+
+Use the original card within five minutes. Each card is tied to the verified operator, private chat, original message and current binding. Reloading invalidates pending cards. If the plugin cannot verify ownership, check the request in Paseo and re-channel the session.
+
+## Optional question cards
+
+Set `"allowMobileQuestions": true` independently of tool approvals. Use the same callback subscription and private-message setup above. Each pending request gets a separate card. You can answer or skip them in any order. A single request containing several questions is submitted as one form. **跳过本组** dismisses the whole request. Optional questions may be left blank.
+
+Select the visible options or type into **其他** when free text is allowed. Custom text replaces a single choice and supplements multiple selections. Secret, unsupported or oversized forms stay in Paseo.
 
 ## Dev notes (battle scars)
 
