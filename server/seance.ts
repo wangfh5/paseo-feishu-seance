@@ -3,8 +3,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { loadFeishuConfig, resolveConfigPath } from "./config";
 import type * as Lark from "@larksuiteoapi/node-sdk";
+import { loadFeishuConfig, resolveConfigPath } from "./config";
 import { seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
 type PaseoApi = PluginHandlerContext["paseo"];
