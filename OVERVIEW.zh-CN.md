@@ -2,6 +2,8 @@
 
 通灵期间，每个完成的 turn 都会以 Markdown 卡片发到飞书。权限请求和失败的 turn 会作为通知推送，但审批权限仍需在 Paseo 里完成。你发给机器人的文字、图片和富文本消息会作为 prompt 发给 agent。turn 进行中收到的消息会打断当前 turn，和在 Paseo 里直接输入一样。发送 `/help` 查看可用命令，发送 `/status` 查看通灵状态，两者都不会打断当前任务。
 
+在配置的机器人私聊中发送 `/stop` 可中断当前任务并保留通灵。主机需要能在 PATH 中找到支持 `agent stop` 的 Paseo CLI，并使用对应的 `PASEO_HOME`。
+
 使用前需要一个飞书企业自建应用。在飞书开放平台开发者后台创建企业自建应用，添加机器人能力，开通 `im:message` 和 `im:message:send_as_bot` 权限，事件订阅选择「使用长连接接收事件」并订阅 `im.message.receive_v1`，然后创建并发布版本。发布可能需要租户管理员审批。最后在飞书里打开与机器人的私聊，随便发一条消息。
 
 然后创建 `~/.paseo/feishu-seance.config.json`，填写 `appId`、`appSecret`、`chatId`（接收回复的私聊）和 `allowedChatIds`（允许发 prompt 的会话，默认只有 `chatId`）。飞书客户端不显示会话 id：先在 `chatId` 里随便填一个占位值，重载插件，发起一次通灵，再给机器人发条消息，再从插件日志里被拒绝的会话记录中读出真正的 `oc_...`。也可以用环境变量 `FEISHU_SEANCE_CONFIG` 指定其他路径。没有配置时插件进入 dry-run 模式，出站消息只写进插件日志。

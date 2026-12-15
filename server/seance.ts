@@ -1,5 +1,6 @@
 import { dispatchCommand } from "./commands";
 import { controlGate, type Control, type Incoming } from "./control";
+import { stopTurn } from "./stop";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -441,6 +442,7 @@ async function onFeishuMessage(data: {
     const control = (run: (context: Control) => Promise<string>) =>
       runControl(message, target, paseoApi, original, () => original === binding, run);
     const reply = await dispatchCommand(text, {
+      stop: { usage: "/stop 停止当前任务，保留通灵", run: () => control((ctx) => stopTurn(ctx)) },
       status: {
         usage: "/status 查看当前通灵会话",
         run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
