@@ -18,6 +18,7 @@
     "zod": "^4.4.3"
   },
   "dependencies": {
-    "@larksuiteoapi/node-sdk": "^1.73.1"
+    "@larksuiteoapi/node-sdk": "^1.73.1",
+    "jsonc-parser": "3.3.1"
   }
 }

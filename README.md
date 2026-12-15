@@ -64,6 +64,8 @@ paseo plugin add /absolute/path/to/paseo-feishu-seance
 
 Then create `~/.paseo/feishu-seance.config.json` from [feishu-seance.config.example.json](feishu-seance.config.example.json) (the legacy name `feishu-relay.config.json` is still read as a fallback):
 
+The config file accepts standard JSON plus `//` line comments, `/* … */` block comments and trailing commas (JSONC). Keep property names and string values in double quotes. The filename stays the same.
+
 | Field | Meaning |
 | --- | --- |
 | `appId` / `appSecret` | Feishu app credentials |

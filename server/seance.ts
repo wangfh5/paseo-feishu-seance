@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { parseConfigText } from "./jsonc";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type * as Lark from "@larksuiteoapi/node-sdk";
@@ -79,7 +80,7 @@ function log(...args: unknown[]) {
 }
 
 function readConfigFile(): unknown {
-  return JSON.parse(readFileSync(configPath, "utf8"));
+  return parseConfigText(readFileSync(configPath, "utf8"));
 }
 
 function loadConfig(): FeishuConfig | null {
