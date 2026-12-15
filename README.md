@@ -70,6 +70,8 @@ Then create `~/.paseo/feishu-seance.config.json` from [feishu-seance.config.exam
 | `chatId` | Outbound target chat (your private chat with the bot) |
 | `allowedChatIds` | Inbound whitelist; defaults to `[chatId]` |
 
+Only a missing file starts the plugin in dry-run mode. If the file is unreadable, malformed, or missing a required string, startup reports the path and the problem. Check that `allowedChatIds` is an array of non-empty strings. Omit it to accept the target chat only, or set it to `[]` to reject all inbound messages. Correct any errors before reloading.
+
 Reload after changing the config: `paseo plugin reload feishu-seance`.
 
 ## Usage
