@@ -2,6 +2,7 @@
   "appId": "cli_xxxxxxxx",
   "appSecret": "xxxxxxxx",
   "chatId": "oc_xxxxxxxx",
+  "allowMobileApprovals": false,
   "allowedChatIds": [
     "oc_xxxxxxxx"
   ]

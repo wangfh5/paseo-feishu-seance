@@ -1,3 +1,4 @@
+import { mobileApprovals } from "./approvals";
 import { dispatchCommand } from "./commands";
 import { controlGate, type Control, type Incoming } from "./control";
 import { stopTurn } from "./stop";
@@ -36,6 +37,8 @@ interface FeishuConfig {
   chatId: string;
   /** 只接受这些 chat_id 的入站消息；缺省时只接受 chatId 本身 */
   allowedChatIds?: string[];
+  /** Explicit opt-in for single-use tool decisions from the target private chat. */
+  allowMobileApprovals?: boolean;
 }
 
 // 配置默认放 ~/.paseo/feishu-seance.config.json（插件子进程 cwd 是 "/"，不能用相对路径），
@@ -138,7 +141,7 @@ async function sendToFeishu(text: string): Promise<void> {
       },
     });
   } catch (error) {
-    console.error("[feishu-seance] feishu send failed:", error);
+    console.error("[feishu-seance] feishu send failed:", error instanceof Error ? error.message : "unknown error");
   }
 }
 
@@ -159,7 +162,7 @@ async function announceSeance(title: string): Promise<{ id: string; at: string }
     const at = res.data?.create_time;
     return id && at ? { id, at } : null;
   } catch (error) {
-    console.error("[feishu-seance] feishu announce failed:", error);
+    console.error("[feishu-seance] feishu announce failed:", error instanceof Error ? error.message : "unknown error");
     return null;
   }
 }
@@ -238,7 +241,10 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       break;
     }
     case "permission_requested":
-      void sendToFeishu(`⚠️ 有待批准：${event.request.title ?? event.request.name}，请回桌面处理`);
+      if (stream.agentId === binding?.agentId) void sendToFeishu(approvals.notice(binding, event.request));
+      break;
+    case "permission_resolved":
+      approvals.resolve(event.requestId);
       break;
     case "turn_failed":
       void sendToFeishu(`❌ 本轮出错：${event.error}`);
@@ -404,7 +410,8 @@ async function onFeishuMessage(data: {
   sender?: { sender_id?: { open_id?: string } };
   message?: Incoming;
 }) {
-  log("inbound event:", JSON.stringify(data.message ?? {}).slice(0, 300));
+  // Keep one-time approval codes and private prompts out of logs.
+  log("inbound event:", data.message?.message_type);
   try {
     const message = data.message;
     const chatId = message?.chat_id;
@@ -436,13 +443,17 @@ async function onFeishuMessage(data: {
         return;
       }
     } catch {
-      log("failed to parse message content:", content.slice(0, 200));
+      log("failed to parse message content");
       return;
     }
     const control = (run: (context: Control) => Promise<string>) =>
       runControl(message, target, paseoApi, original, () => original === binding, run);
+    const decision = (behavior: "allow" | "deny") => (code: string) =>
+      msgType === "text" ? control(ctx => approvals.reply(ctx, code, behavior)) : "请单独发送纯文本审批命令。";
     const reply = await dispatchCommand(text, {
       stop: { usage: "/stop 停止当前任务，保留通灵", run: () => control((ctx) => stopTurn(ctx)) },
+      approve: { usage: "/approve 编号 仅允许本次操作（需开启手机审批）", takesArgument: true, run: decision("allow") },
+      deny: { usage: "/deny 编号 拒绝本次操作（需开启手机审批）", takesArgument: true, run: decision("deny") },
       status: {
         usage: "/status 查看当前通灵会话",
         run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
@@ -515,6 +526,7 @@ function disconnectFeishuWs() {
 // 模块加载时初始化一次（插件子进程随 contribute 一起求值）。
 // 有持久化绑定（daemon/插件重启恢复）时立即重连长连接。
 config = loadConfig();
+const approvals = mobileApprovals(config?.allowMobileApprovals);
 ensureLarkClient();
 loadState();
 if (binding) connectFeishuWs();

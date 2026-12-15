@@ -90,12 +90,18 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 - After a plugin reload or daemon restart, the timeline and archive watches are rebuilt lazily on the first RPC (the pill's sync loop triggers it within 5 s; re-channeling works too). Turns completed in that gap are not pushed.
 - The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/status`, get no reply.
 - Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. There is **no `message_id` dedup yet** — a stale message can arrive as a fresh prompt after recovery.
-- Permission requests are push-only; approval still requires the desktop client.
+- Permissions stay in Paseo by default. With mobile approvals enabled, requests with custom actions, questions and plan reviews still require the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
 
 ## Tests
 
 Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 22.18+ to check the command handlers offline.
+
+## Optional one-time tool approvals
+
+Keep `allowMobileApprovals` off unless the configured chat is your own private conversation. Anyone with access to that chat can respond to eligible tool requests if you enable it.
+
+Set `"allowMobileApprovals": true` in the configuration and reload the plugin. For a simple tool request, review the notification and send `/approve <code>` or `/deny <code>` as a separate text message in that private chat. If the title does not identify the operation clearly, inspect it in Paseo instead. Each code expires after five minutes and applies to one pending request in the current binding. A reload or a session change invalidates it. Decisions never update the permission policy.
 
 ## Dev notes (battle scars)
 
