@@ -90,20 +90,24 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 - After a plugin reload or daemon restart, the timeline and archive watches are rebuilt lazily on the first RPC (the pill's sync loop triggers it within 5 s; re-channeling works too). Turns completed in that gap are not pushed.
 - The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/status`, get no reply.
 - Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. There is **no `message_id` dedup yet** — a stale message can arrive as a fresh prompt after recovery.
-- Permissions stay in Paseo by default. With mobile approvals enabled, requests with custom actions and plan reviews still require the desktop client.
+- Permissions stay in Paseo by default. Unsupported requests, including incomplete plans, require the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
 
 ## Tests
 
 Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 22.18+ to check the command handlers offline.
 
-## Optional one-time tool approvals
+## Optional approval cards
 
 Keep `allowMobileApprovals` off unless the configured chat is your own private conversation. Anyone with access to that chat can respond to eligible tool requests if you enable it.
 
 Subscribe to the **card interaction callback** (`card.action.trigger`) using the long connection in Feishu's Events and Callbacks settings, and publish the change. Set `"allowMobileApprovals": true`, reload the plugin and send a private message (for example, `/status`) so the plugin can verify your Feishu identity.
 
-On an eligible request, tap **允许一次** (allow once) or **拒绝** (deny) on the original card within five minutes. Review unclear requests in Paseo. The card is tied to the verified operator, private chat, original message and current binding. Decisions never update the permission policy. Reloading invalidates pending cards.
+For ordinary tool requests the card shows **允许一次** (allow once) and **拒绝** (deny with an optional reason). Codex command and file requests also offer **拒绝并取消** (cancel). How a reason is used depends on the provider. The card may include the command, working directory and request description. Review unclear requests in Paseo.
+
+**Provider-defined actions** require both `allowMobileApprovals` and `allowProviderActions` to be true. This additional setting can expose lasting permissions such as OpenCode's *Always allow*. It also enables plan review when the provider includes the full plan and actions. The card preserves the original choices and requires confirmation. Leave this setting off for one-time approvals only.
+
+Use the original card within five minutes. Each card is tied to the verified operator, private chat, original message and current binding. Reloading invalidates pending cards. If the plugin cannot verify ownership, check the request in Paseo and re-channel the session.
 
 ## Optional question cards
 

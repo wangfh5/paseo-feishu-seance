@@ -41,6 +41,7 @@ interface FeishuConfig {
   /** Explicit opt-in for single-use tool decisions from the target private chat. */
   allowMobileApprovals?: boolean;
   allowMobileQuestions?: boolean;
+  allowProviderActions?: boolean;
 }
 
 // 配置默认放 ~/.paseo/feishu-seance.config.json（插件子进程 cwd 是 "/"，不能用相对路径），
@@ -152,7 +153,7 @@ let privatePeer: string | undefined;
 const cards = mobileCards({
   getBinding: () => binding,
   getAgent: id => paseoApi?.agents.ref(id),
-  checkOwner: async () => !(await yieldIfSuperseded()),
+  checkOwner: async () => !(await yieldIfSuperseded("", true)),
   async send(card) {
     if (!larkClient || !config) return;
     const result = await larkClient.im.message.create({
@@ -171,7 +172,7 @@ const cards = mobileCards({
 async function notifyRequest(active: Binding, request: Request) {
   const prompt = request.kind === "question"
     ? (config?.allowMobileQuestions === true ? questionPrompt(request) : null)
-    : (config?.allowMobileApprovals === true ? toolPrompt(request) : null);
+    : (config?.allowMobileApprovals === true ? toolPrompt(request, config.allowProviderActions === true) : null);
   if (config && privatePeer && prompt && await cards.show(active, request, prompt, config.chatId, privatePeer)) return;
   if (binding === active) {
     const hint = prompt && !privatePeer ? "先在私聊中发一条消息验证身份，后续请求可在卡片中操作。" : "";
@@ -204,9 +205,12 @@ async function announceSeance(title: string): Promise<{ id: string; at: string }
 // 多台 daemon 共用一个 bot 时，各自的本地绑定互相看不见，飞书又把入站消息随机投给其中一条长连接。
 // 所以以群里最新的降灵公告为准：出现比本机更新的公告，本机就让位（归位并断开长连接）。
 // 查询出错时不让位，宁可照旧转发，也不误断。
-async function yieldIfSuperseded(note = ""): Promise<boolean> {
+async function yieldIfSuperseded(note = "", requireProof = false): Promise<boolean> {
   const current = binding;
-  if (!current?.announceId || !current.announcedAt || !larkClient || !config) return false;
+  if (!current?.announceId || !current.announcedAt || !larkClient || !config) {
+    if (requireProof) throw new Error("Cannot verify the current séance");
+    return false;
+  }
   const from = ownershipCheckedFrom ?? String(Math.floor(Number(current.announcedAt) / 1000));
   let checkedUntil = from;
   let newerTitle: string | null = null;
@@ -223,6 +227,7 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
           page_token: pageToken,
         },
       });
+      if (requireProof && (!res.data || (res.code != null && res.code !== 0))) throw new Error("Ownership check failed");
       for (const m of res.data?.items ?? []) {
         if (m.create_time) checkedUntil = String(Math.floor(Number(m.create_time) / 1000));
         if (m.sender?.id !== config.appId || m.msg_type !== "text" || m.message_id === current.announceId) continue;
@@ -236,6 +241,7 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
       pageToken = res.data?.has_more ? res.data.page_token : undefined;
     } while (pageToken && newerTitle === null);
   } catch (error) {
+    if (requireProof) throw error;
     log("ownership check failed:", error instanceof Error ? error.message : String(error));
     return false;
   }
@@ -445,7 +451,7 @@ async function onFeishuMessage(data: {
   sender?: { sender_id?: { open_id?: string } };
   message?: Incoming;
 }) {
-  // Keep one-time approval codes and private prompts out of logs.
+  // Keep private prompts out of logs.
   log("inbound event:", data.message?.message_type);
   try {
     const message = data.message;
@@ -519,6 +525,12 @@ function ensureLarkClient() {
     appId: config.appId,
     appSecret: config.appSecret,
     domain: LarkSdk.Domain.Feishu,
+    // The default SDK error logger can print Axios headers, bearer tokens and private card data.
+    logger: {
+      error: () => log("Feishu API request failed"),
+      warn: () => log("Feishu API warning"),
+      info() {}, debug() {}, trace() {},
+    },
   });
 }
 
@@ -526,6 +538,7 @@ function ensureLarkClient() {
 // 因此只在降灵期间持有连接——未降灵的 daemon 若常挂连接，会把本应发给
 // 已降灵 daemon 的消息吞掉（两台机器共用同一 bot 时必然踩中）。
 function connectFeishuWs() {
+  cards.clear(binding);
   if (wsClient || !config) return;
   const LarkSdk = loadLark();
   const dispatcher = new LarkSdk.EventDispatcher({}).register({

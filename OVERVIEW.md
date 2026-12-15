@@ -10,7 +10,9 @@ Then create `~/.paseo/feishu-seance.config.json` with `appId`, `appSecret`, `cha
 
 The bot is a remote prompt channel into your machine. Anyone whose messages reach an allowed chat can drive the connected agent with that agent's permissions, so keep `allowedChatIds` to your own private chat. The app secret stays on the daemon. The plugin talks only to Feishu's open platform: it sends agent replies and notifications there, and downloads images you send to a temporary file that is deleted after it is forwarded. The current séance is saved to `feishu-seance.state.json` next to the config so it survives a daemon restart.
 
-Optional tool approvals use buttons in your private chat. Subscribe to `card.action.trigger` over the long connection, publish the change and set `allowMobileApprovals` to true. After each plugin reload, send a private message to establish your identity. Tap **允许一次** or **拒绝** within five minutes.
+Optional tool approvals use buttons in your private chat. Subscribe to `card.action.trigger` over the long connection, publish the change and set `allowMobileApprovals` to true. After each plugin reload, send a private message to establish your identity. Choose **允许一次** or **拒绝** within five minutes. Rejections can include a reason. Codex command and file requests also offer **拒绝并取消**. Cards may show the command, working directory and description.
+
+Enable `allowProviderActions` only if you want provider-defined decisions, including potentially lasting permissions, and plan approvals with full plan text. Each of these choices requires confirmation.
 
 Enable `allowMobileQuestions` separately with the same callback and private-chat setup. Requests can be answered or skipped in any order. Submit multiple questions on one card together, or skip the entire group. Where supported, **其他** replaces a single selection or adds to multiple selections.
 

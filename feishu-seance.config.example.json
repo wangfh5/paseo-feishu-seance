@@ -4,6 +4,7 @@
   "chatId": "oc_xxxxxxxx",
   "allowMobileApprovals": false,
   "allowMobileQuestions": false,
+  "allowProviderActions": false,
   "allowedChatIds": [
     "oc_xxxxxxxx"
   ]
