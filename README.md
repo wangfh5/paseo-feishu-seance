@@ -101,7 +101,9 @@ Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 2
 
 Keep `allowMobileApprovals` off unless the configured chat is your own private conversation. Anyone with access to that chat can respond to eligible tool requests if you enable it.
 
-Set `"allowMobileApprovals": true` in the configuration and reload the plugin. For a simple tool request, review the notification and send `/approve <code>` or `/deny <code>` as a separate text message in that private chat. If the title does not identify the operation clearly, inspect it in Paseo instead. Each code expires after five minutes and applies to one pending request in the current binding. A reload or a session change invalidates it. Decisions never update the permission policy.
+Subscribe to the **card interaction callback** (`card.action.trigger`) using the long connection in Feishu's Events and Callbacks settings, and publish the change. Set `"allowMobileApprovals": true`, reload the plugin and send a private message (for example, `/status`) so the plugin can verify your Feishu identity.
+
+On an eligible request, tap **允许一次** (allow once) or **拒绝** (deny) on the original card within five minutes. Review unclear requests in Paseo. The card is tied to the verified operator, private chat, original message and current binding. Decisions never update the permission policy. Reloading invalidates pending cards.
 
 ## Dev notes (battle scars)
 

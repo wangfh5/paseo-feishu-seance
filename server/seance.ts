@@ -1,4 +1,4 @@
-import { mobileApprovals } from "./approvals";
+import { mobileCards, toolPrompt, type Request } from "./approvals";
 import { dispatchCommand } from "./commands";
 import { controlGate, type Control, type Incoming } from "./control";
 import { stopTurn } from "./stop";
@@ -145,6 +145,36 @@ async function sendToFeishu(text: string): Promise<void> {
   }
 }
 
+// A card callback does not carry chat_type. Learn the peer only from an allowlisted p2p message.
+let privatePeer: string | undefined;
+const cards = mobileCards({
+  getBinding: () => binding,
+  getAgent: id => paseoApi?.agents.ref(id),
+  checkOwner: async () => !(await yieldIfSuperseded()),
+  async send(card) {
+    if (!larkClient || !config) return;
+    const result = await larkClient.im.message.create({
+      params: { receive_id_type: "chat_id" },
+      data: { receive_id: config.chatId, msg_type: "interactive", content: JSON.stringify(card) },
+    });
+    return result.data?.message_id;
+  },
+  async update(message, text) {
+    if (!larkClient) return;
+    const card = { schema: "2.0", body: { elements: [{ tag: "div", text: { tag: "plain_text", content: text } }] } };
+    await larkClient.im.message.patch({ path: { message_id: message }, data: { content: JSON.stringify(card) } });
+  },
+});
+
+async function notifyRequest(active: Binding, request: Request) {
+  const prompt = config?.allowMobileApprovals === true ? toolPrompt(request) : null;
+  if (config && privatePeer && prompt && await cards.show(active, request, prompt, config.chatId, privatePeer)) return;
+  if (binding === active) {
+    const hint = prompt && !privatePeer ? "先在私聊中发一条消息验证身份，后续请求可在卡片中操作。" : "";
+    await sendToFeishu(`⚠️ ${request.title ?? request.name}，请回 Paseo 处理。${hint}`);
+  }
+}
+
 // 降灵公告用纯文本消息发：其余消息都是卡片，而消息列表接口读不到 2.0 卡片的正文，
 // 只有文本公告能被其他 daemon 可靠认出来。
 async function announceSeance(title: string): Promise<{ id: string; at: string } | null> {
@@ -241,10 +271,10 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       break;
     }
     case "permission_requested":
-      if (stream.agentId === binding?.agentId) void sendToFeishu(approvals.notice(binding, event.request));
+      if (binding && stream.agentId === binding.agentId) void notifyRequest(binding, event.request);
       break;
     case "permission_resolved":
-      approvals.resolve(event.requestId);
+      if (binding?.agentId === stream.agentId) cards.resolve(event.requestId);
       break;
     case "turn_failed":
       void sendToFeishu(`❌ 本轮出错：${event.error}`);
@@ -268,6 +298,7 @@ function releaseBinding(reason?: string): boolean {
   if (!binding) return false;
   unsubscribeTimeline?.();
   unsubscribeTimeline = null;
+  cards.clear();
   binding = null;
   ownershipCheckedFrom = null;
   saveState();
@@ -425,6 +456,9 @@ async function onFeishuMessage(data: {
     }
     // 本机若已被别处的降灵取代，这条消息是飞书误投过来的，转不出去，只能提示重发
     if (await yieldIfSuperseded("；刚才这条消息没送达，请重发")) return;
+    if (message.chat_type === "p2p" && chatId === target && data.sender?.sender_id?.open_id) {
+      privatePeer = data.sender.sender_id.open_id;
+    }
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
     const content = data.message?.content ?? "{}";
@@ -448,12 +482,8 @@ async function onFeishuMessage(data: {
     }
     const control = (run: (context: Control) => Promise<string>) =>
       runControl(message, target, paseoApi, original, () => original === binding, run);
-    const decision = (behavior: "allow" | "deny") => (code: string) =>
-      msgType === "text" ? control(ctx => approvals.reply(ctx, code, behavior)) : "请单独发送纯文本审批命令。";
     const reply = await dispatchCommand(text, {
       stop: { usage: "/stop 停止当前任务，保留通灵", run: () => control((ctx) => stopTurn(ctx)) },
-      approve: { usage: "/approve 编号 仅允许本次操作（需开启手机审批）", takesArgument: true, run: decision("allow") },
-      deny: { usage: "/deny 编号 拒绝本次操作（需开启手机审批）", takesArgument: true, run: decision("deny") },
       status: {
         usage: "/status 查看当前通灵会话",
         run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
@@ -496,6 +526,7 @@ function connectFeishuWs() {
   const LarkSdk = loadLark();
   const dispatcher = new LarkSdk.EventDispatcher({}).register({
     "im.message.receive_v1": onFeishuMessage,
+    "card.action.trigger": cards.click,
   });
   wsClient = new LarkSdk.WSClient({
     appId: config.appId,
@@ -526,7 +557,6 @@ function disconnectFeishuWs() {
 // 模块加载时初始化一次（插件子进程随 contribute 一起求值）。
 // 有持久化绑定（daemon/插件重启恢复）时立即重连长连接。
 config = loadConfig();
-const approvals = mobileApprovals(config?.allowMobileApprovals);
 ensureLarkClient();
 loadState();
 if (binding) connectFeishuWs();
