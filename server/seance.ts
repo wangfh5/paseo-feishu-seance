@@ -108,11 +108,13 @@ function loadState() {
   }
 }
 
-function saveState() {
+function saveState(value = binding): boolean {
   try {
-    writeFileSync(statePath, JSON.stringify(binding));
+    writeFileSync(statePath, JSON.stringify(value));
+    return true;
   } catch (error) {
     console.error("[feishu-seance] failed to persist state:", error);
+    return false;
   }
 }
 
@@ -210,6 +212,7 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
 }
 
 function onStreamEvent(stream: PaseoAgentTimelineEvent) {
+  if (!binding || stream.agentId !== binding.agentId) return;
   const event = stream.event;
   switch (event.type) {
     case "timeline": {
@@ -523,16 +526,48 @@ export function handleBind(
   { paseo }: PluginHandlerContext,
 ): RpcOutput<typeof seanceBind> {
   ensureSession(paseo);
+  activateBinding(input);
+  return { ok: true, configured: config !== null };
+}
+
+// Leave the current subscription in place until the new agent is ready and still eligible.
+async function switchTo(ctx: Control, agentId: string): Promise<string> {
+  const handle = ctx.api.agents.ref(agentId);
+  const subscription = handle.timeline.subscribe(onStreamEvent);
+  let adopted = false;
+  try {
+    await subscription.ready;
+    const agent = (await handle.refresh())?.agent;
+    if (!ctx.current() || !agent || agent.id !== agentId || agent.workspaceId !== ctx.binding.workspaceId ||
+        agent.archivedAt || agent.status === "closed" || agent.providerUnavailable) {
+      return "会话已变更或不可用，请重新确认。";
+    }
+    activateBinding({ agentId, workspaceId: ctx.binding.workspaceId, title: agent.title ?? undefined }, subscription);
+    adopted = true;
+    return "已切换会话，可用 /status 查看。";
+  } finally {
+    if (!adopted) subscription();
+  }
+}
+
+function activateBinding(input: RpcInput<typeof seanceBind>, subscription?: () => void) {
   const next: Binding = {
     agentId: input.agentId,
     workspaceId: input.workspaceId,
     title: input.title,
     boundAt: new Date().toISOString(),
   };
+  if (!saveState(next)) throw new Error("Cannot persist session binding");
   binding = next;
   ownershipCheckedFrom = null;
-  saveState();
-  subscribeBoundAgent();
+  turnTexts.clear();
+  turnToolCalls = 0;
+  if (subscription) {
+    unsubscribeTimeline?.();
+    unsubscribeTimeline = subscription;
+  } else {
+    subscribeBoundAgent();
+  }
   connectFeishuWs();
   void announceSeance(input.title ?? input.agentId).then((sent) => {
     if (!sent || binding !== next) return;
@@ -540,7 +575,6 @@ export function handleBind(
     next.announcedAt = sent.at;
     saveState();
   });
-  return { ok: true, configured: config !== null };
 }
 
 export function handleUnbind(): RpcOutput<typeof seanceUnbind> {
