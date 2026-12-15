@@ -6,6 +6,7 @@ import { sessions } from "./sessions";
 import { dirname, join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { newSession } from "./new";
 import type * as Lark from "@larksuiteoapi/node-sdk";
 import { seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
@@ -454,6 +455,11 @@ async function onFeishuMessage(data: {
         usage: "/switch [会话ID] 列出或切换会话",
         takesArgument: true,
         run: id => control(ctx => sessions(ctx, id, switchTo)),
+      },
+      new: {
+        usage: "/new [标题] 在当前工作区新建并切换会话",
+        takesArgument: true,
+        run: title => control(ctx => newSession(ctx, title, switchTo)),
       },
     }, imageKeys.length > 0);
     if (reply !== undefined) {

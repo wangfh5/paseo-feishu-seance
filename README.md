@@ -93,6 +93,8 @@ In the configured private chat, send `/sessions` or `/switch` to list active ses
 - Permission requests are push-only; approval still requires the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
 
+Send `/new [title]` in the configured private chat to start a blank agent in the same workspace with the current provider and model. The optional title is a single line of up to 100 characters. The old session keeps running. The next message starts the new agent’s first turn.
+
 ## Tests
 
 Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 22.18+ to check the command handlers offline.
