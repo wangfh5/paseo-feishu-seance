@@ -1,8 +1,12 @@
+import { dispatchCommand } from "./commands";
+import { controlGate, type Control, type Incoming } from "./control";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { sessions } from "./sessions";
 import { dirname, join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { newSession } from "./new";
 import type * as Lark from "@larksuiteoapi/node-sdk";
 import { seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
@@ -106,11 +110,13 @@ function loadState() {
   }
 }
 
-function saveState() {
+function saveState(value = binding): boolean {
   try {
-    writeFileSync(statePath, JSON.stringify(binding));
+    writeFileSync(statePath, JSON.stringify(value));
+    return true;
   } catch (error) {
     console.error("[feishu-seance] failed to persist state:", error);
+    return false;
   }
 }
 
@@ -208,6 +214,7 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
 }
 
 function onStreamEvent(stream: PaseoAgentTimelineEvent) {
+  if (!binding || stream.agentId !== binding.agentId) return;
   const event = stream.event;
   switch (event.type) {
     case "timeline": {
@@ -395,14 +402,19 @@ function parsePostContent(content: string): { text: string; imageKeys: string[] 
   return { text: texts.join("\n").trim(), imageKeys };
 }
 
+const runControl = controlGate();
+
 async function onFeishuMessage(data: {
   sender?: { sender_id?: { open_id?: string } };
-  message?: { chat_id?: string; content?: string; message_type?: string; message_id?: string };
+  message?: Incoming;
 }) {
   log("inbound event:", JSON.stringify(data.message ?? {}).slice(0, 300));
   try {
-    const chatId = data.message?.chat_id;
-    if (!chatId || !config) return;
+    const message = data.message;
+    const chatId = message?.chat_id;
+    if (!message || !chatId || !config) return;
+    const target = config.chatId;
+    const original = binding;
     const allowed = config.allowedChatIds ?? [config.chatId];
     if (!allowed.includes(chatId)) {
       log("rejected message from non-whitelisted chat:", chatId);
@@ -431,10 +443,27 @@ async function onFeishuMessage(data: {
       log("failed to parse message content:", content.slice(0, 200));
       return;
     }
-    if (text === "/status") {
-      await sendToFeishu(
-        binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
-      );
+    const control = (run: (context: Control) => Promise<string>) =>
+      runControl(message, target, paseoApi, original, () => original === binding, run);
+    const reply = await dispatchCommand(text, {
+      status: {
+        usage: "/status 查看当前通灵会话",
+        run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
+      },
+      sessions: { usage: "/sessions 列出当前工作区会话", run: () => control(ctx => sessions(ctx, "", switchTo)) },
+      switch: {
+        usage: "/switch [会话ID] 列出或切换会话",
+        takesArgument: true,
+        run: id => control(ctx => sessions(ctx, id, switchTo)),
+      },
+      new: {
+        usage: "/new [标题] 在当前工作区新建并切换会话",
+        takesArgument: true,
+        run: title => control(ctx => newSession(ctx, title, switchTo)),
+      },
+    }, imageKeys.length > 0);
+    if (reply !== undefined) {
+      await sendToFeishu(reply);
       return;
     }
     if (!text && imageKeys.length === 0) {
@@ -510,16 +539,48 @@ export function handleBind(
   { paseo }: PluginHandlerContext,
 ): RpcOutput<typeof seanceBind> {
   ensureSession(paseo);
+  activateBinding(input);
+  return { ok: true, configured: config !== null };
+}
+
+// Leave the current subscription in place until the new agent is ready and still eligible.
+async function switchTo(ctx: Control, agentId: string): Promise<string> {
+  const handle = ctx.api.agents.ref(agentId);
+  const subscription = handle.timeline.subscribe(onStreamEvent);
+  let adopted = false;
+  try {
+    await subscription.ready;
+    const agent = (await handle.refresh())?.agent;
+    if (!ctx.current() || !agent || agent.id !== agentId || agent.workspaceId !== ctx.binding.workspaceId ||
+        agent.archivedAt || agent.status === "closed" || agent.providerUnavailable) {
+      return "会话已变更或不可用，请重新确认。";
+    }
+    activateBinding({ agentId, workspaceId: ctx.binding.workspaceId, title: agent.title ?? undefined }, subscription);
+    adopted = true;
+    return "已切换会话，可用 /status 查看。";
+  } finally {
+    if (!adopted) subscription();
+  }
+}
+
+function activateBinding(input: RpcInput<typeof seanceBind>, subscription?: () => void) {
   const next: Binding = {
     agentId: input.agentId,
     workspaceId: input.workspaceId,
     title: input.title,
     boundAt: new Date().toISOString(),
   };
+  if (!saveState(next)) throw new Error("Cannot persist session binding");
   binding = next;
   ownershipCheckedFrom = null;
-  saveState();
-  subscribeBoundAgent();
+  turnTexts.clear();
+  turnToolCalls = 0;
+  if (subscription) {
+    unsubscribeTimeline?.();
+    unsubscribeTimeline = subscription;
+  } else {
+    subscribeBoundAgent();
+  }
   connectFeishuWs();
   void announceSeance(input.title ?? input.agentId).then((sent) => {
     if (!sent || binding !== next) return;
@@ -527,7 +588,6 @@ export function handleBind(
     next.announcedAt = sent.at;
     saveState();
   });
-  return { ok: true, configured: config !== null };
 }
 
 export function handleUnbind(): RpcOutput<typeof seanceUnbind> {
