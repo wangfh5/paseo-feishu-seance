@@ -1,4 +1,5 @@
 import { dispatchCommand } from "./commands";
+import { controlGate, type Control, type Incoming } from "./control";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -396,14 +397,19 @@ function parsePostContent(content: string): { text: string; imageKeys: string[] 
   return { text: texts.join("\n").trim(), imageKeys };
 }
 
+const runControl = controlGate();
+
 async function onFeishuMessage(data: {
   sender?: { sender_id?: { open_id?: string } };
-  message?: { chat_id?: string; content?: string; message_type?: string; message_id?: string };
+  message?: Incoming;
 }) {
   log("inbound event:", JSON.stringify(data.message ?? {}).slice(0, 300));
   try {
-    const chatId = data.message?.chat_id;
-    if (!chatId || !config) return;
+    const message = data.message;
+    const chatId = message?.chat_id;
+    if (!message || !chatId || !config) return;
+    const target = config.chatId;
+    const original = binding;
     const allowed = config.allowedChatIds ?? [config.chatId];
     if (!allowed.includes(chatId)) {
       log("rejected message from non-whitelisted chat:", chatId);
@@ -432,6 +438,8 @@ async function onFeishuMessage(data: {
       log("failed to parse message content:", content.slice(0, 200));
       return;
     }
+    const control = (run: (context: Control) => Promise<string>) =>
+      runControl(message, target, paseoApi, original, () => original === binding, run);
     const reply = await dispatchCommand(text, {
       status: {
         usage: "/status 查看当前通灵会话",
