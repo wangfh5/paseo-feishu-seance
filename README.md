@@ -64,6 +64,8 @@ paseo plugin add /absolute/path/to/paseo-feishu-seance
 
 Then create `~/.paseo/feishu-seance.config.json` from [feishu-seance.config.example.json](feishu-seance.config.example.json) (the legacy name `feishu-relay.config.json` is still read as a fallback):
 
+The config file accepts standard JSON plus `//` line comments, `/* … */` block comments and trailing commas (JSONC). Keep property names and string values in double quotes. The filename stays the same.
+
 | Field | Meaning |
 | --- | --- |
 | `appId` / `appSecret` | Feishu app credentials |
@@ -94,6 +96,7 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 ## Dev notes (battle scars)
 
 - Paseo bundles the server entry with esbuild (including `@larksuiteoapi/node-sdk`) and evaluates it in a scope without `__dirname`. The SDK reads `__dirname` while loading to find its own `package.json` for the User-Agent, so the plugin sets a placeholder `__dirname` and then lazily `require`s the SDK. An old config's `pluginDir` field is now ignored.
+- Keep the ES module path for `jsonc-parser` in `tsconfig.json`. The default UMD entry leaves relative imports such as `./impl/format` unresolved in the Paseo server bundle. To check a release, run `npm ci --omit=dev --ignore-scripts` in a clean checkout and load it in Paseo.
 - Server code must not import `@getpaseo/client` at runtime, not even for types: Git installs skip devDependencies and the bundler fails to resolve it. Event types are derived from the plugin SDK instead.
 - `assistant_message` stream events are provider-dependent: some providers send deltas, others cumulative text. Aggregation uses a prefix heuristic (new text starts with the buffered text → replace, else append).
 - Feishu inbound is not just `text`: quoted messages and image+text mixes arrive as `post` (rich-text JSON). Images are downloaded via `im.message.resource` and forwarded base64-encoded.
