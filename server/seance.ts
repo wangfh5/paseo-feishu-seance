@@ -1,4 +1,6 @@
 import { dispatchCommand } from "./commands";
+import { controlGate, type Control, type Incoming } from "./control";
+import { stopTurn } from "./stop";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -405,14 +407,19 @@ function parsePostContent(content: string): { text: string; imageKeys: string[] 
   return { text: texts.join("\n").trim(), imageKeys };
 }
 
+const runControl = controlGate();
+
 async function onFeishuMessage(data: {
   sender?: { sender_id?: { open_id?: string } };
-  message?: { chat_id?: string; content?: string; message_type?: string; message_id?: string };
+  message?: Incoming;
 }) {
   log("inbound event:", JSON.stringify(data.message ?? {}).slice(0, 300));
   try {
-    const chatId = data.message?.chat_id;
-    if (!chatId || !config) return;
+    const message = data.message;
+    const chatId = message?.chat_id;
+    if (!message || !chatId || !config) return;
+    const target = config.chatId;
+    const original = binding;
     const allowed = config.allowedChatIds ?? [config.chatId];
     if (!allowed.includes(chatId)) {
       log("rejected message from non-whitelisted chat:", chatId);
@@ -421,7 +428,7 @@ async function onFeishuMessage(data: {
     // 本机若已被别处的降灵取代，这条消息是飞书误投过来的。SDK 要等本函数返回才回确认，
     // 而让位会先断开长连接，确认发不出去，飞书约 15 秒后就会把消息（含图片）重投给仍在线的连接。
     // 所以别改成先确认再断开，也别让用户立刻重发，否则新会话会收到两遍。
-    if (await yieldIfSuperseded("；刚才这条消息飞书会自动转投，通常约 20 秒，没看到「✅ 已送达」再重发")) return;
+    if (await yieldIfSuperseded("；刚才这条消息飞书会自动转投，通常约 20 秒，没看到「✅ 已送达」或命令回复再重发")) return;
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
     // 放在让位检查之后：让位的消息没有处理，若很快又在本机降灵，重投过来时还要照常转发
@@ -452,7 +459,10 @@ async function onFeishuMessage(data: {
       log("failed to parse message content:", content.slice(0, 200));
       return;
     }
+    const control = (run: (context: Control) => Promise<string>) =>
+      runControl(message, target, paseoApi, original, () => original === binding, run);
     const reply = await dispatchCommand(text, {
+      stop: { usage: "/stop 停止当前任务，保留通灵", run: () => control((ctx) => stopTurn(ctx)) },
       status: {
         usage: "/status 查看当前通灵会话",
         run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
