@@ -1,41 +1,55 @@
 import type { Control } from "./control";
 
-export async function sessions(
+type Agent = Awaited<ReturnType<Control["api"]["agents"]["list"]>>["entries"][number]["agent"];
+
+const PARENT_LABEL = "paseo.parent-agent-id";
+
+async function workspaceAgents({ api, binding }: Control) {
+  const agents: Agent[] = [];
+  let cursor: string | undefined;
+  do {
+    const result = await api.agents.list({ scope: "active", page: { limit: 100, cursor } });
+    for (const { agent } of result.entries) {
+      // "closed" only means the idle runtime was unloaded; the next message starts it again.
+      if (agent.workspaceId === binding.workspaceId && !agent.archivedAt && !agent.providerUnavailable) agents.push(agent);
+    }
+    cursor = result.pageInfo.nextCursor ?? undefined;
+  } while (cursor);
+  const lastUsed = (agent: Agent) => Date.parse(agent.lastUserMessageAt ?? agent.createdAt);
+  return agents.sort((a, b) => lastUsed(b) - lastUsed(a));
+}
+
+export async function listSessions(ctx: Control, argument: string): Promise<string> {
+  const all = argument.toLowerCase() === "all";
+  if (argument && !all) return "用法：/sessions 或 /sessions all（包括子 agent）";
+  const agents = await workspaceAgents(ctx);
+  if (!ctx.current()) return "通灵已变更，请重新查看会话。";
+  const isCurrent = (id: string) => id === ctx.binding.agentId;
+  const visible = agents.filter((agent) => all || !agent.labels[PARENT_LABEL] || isCurrent(agent.id));
+  const lines = visible.slice(0, 30).map(({ id, title, status, labels }) => {
+    let length = 4;
+    while (length < id.length && agents.some((other) => other.id !== id && other.id.startsWith(id.slice(0, length)))) length++;
+    const notes = [isCurrent(id) && "当前", status === "running" && "运行中", labels[PARENT_LABEL] && "子 agent"].filter(Boolean);
+    const label = (title || "未命名").replace(/[\r\n<>]/g, " ").slice(0, 60);
+    return `\`${id.slice(0, length)}\` ${label}${notes.length ? `（${notes.join("，")}）` : ""}`;
+  });
+  if (visible.length > lines.length) lines.push(`仅显示最近用过的 ${lines.length} 个，共 ${visible.length} 个。`);
+  const hidden = agents.length - visible.length;
+  if (hidden) lines.push(`另有 ${hidden} 个子 agent，发 /sessions all 查看。`);
+  return ["**当前工作区的会话** · 发「/switch 会话ID」切换", ...lines].join("\n");
+}
+
+export async function switchSession(
   ctx: Control,
   selector: string,
   switchTo: (ctx: Control, id: string) => Promise<string>,
 ): Promise<string> {
-  const rows: { id: string; title: string | null }[] = [];
-  let cursor: string | undefined;
-  do {
-    const result = await ctx.api.agents.list({ scope: "active", page: { limit: 100, cursor } });
-    if (!ctx.current()) return "通灵已变更，请重新查看会话。";
-    for (const { agent } of result.entries) {
-      if (agent.workspaceId === ctx.binding.workspaceId && !agent.archivedAt &&
-          agent.status !== "closed" && !agent.providerUnavailable) {
-        rows.push({ id: agent.id, title: agent.title });
-      }
-    }
-    cursor = result.pageInfo.nextCursor ?? undefined;
-  } while (cursor);
-
-  if (!selector) {
-    if (rows.length === 0) return "当前工作区没有可切换的会话。";
-    const lines = rows.slice(0, 30).map(({ id, title }) => {
-      let length = 8;
-      while (length < id.length && rows.some(row => row.id !== id && row.id.startsWith(id.slice(0, length)))) length++;
-      const label = (title || "未命名").replace(/[\r\n<>]/g, " ").slice(0, 60);
-      return `\`${id.slice(0, length)}\` ${label}${id === ctx.binding.agentId ? "（当前）" : ""}`;
-    });
-    if (rows.length > lines.length) lines.push(`仅显示前 ${lines.length} 个，共 ${rows.length} 个会话。`);
-    return ["**当前工作区** · /switch 会话ID", ...lines].join("\n");
-  }
-
-  const exact = rows.find(row => row.id === selector);
-  const matches = exact ? [exact] : rows.filter(row => row.id.startsWith(selector));
+  if (!selector) return listSessions(ctx, "");
+  const agents = await workspaceAgents(ctx);
+  if (!ctx.current()) return "通灵已变更，请重新查看会话。";
+  const matches = agents.filter(({ id }) => id.toLowerCase().startsWith(selector.toLowerCase()));
   if (!matches.length) return "未找到此会话，请用 /sessions 查看。";
-  if (matches.length > 1) return "会话 ID 不唯一，请输入更长的前缀。";
-  const id = matches[0].id;
-  if (id === ctx.binding.agentId) return "已经是当前会话。";
-  return switchTo(ctx, id);
+  if (matches.length > 1) return `有 ${matches.length} 个会话的 ID 以此开头，请多输入几位。`;
+  const { id } = matches[0];
+  return id === ctx.binding.agentId ? "已经是当前会话。" : switchTo(ctx, id);
 }
