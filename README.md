@@ -77,7 +77,7 @@ Reload after changing the config: `paseo plugin reload feishu-seance`.
 ## Usage
 
 1. Open an agent tab, **⌘K** → "通灵到飞书 (Feishu séance)". The bot confirms in Feishu (🔮 已降灵), and the "通灵中" pill appears on that session.
-2. Every completed turn is pushed to Feishu as a card.
+2. Every completed turn is pushed to Feishu as a card. If a turn fails or is interrupted, the text written so far is pushed too, marked ❌ or ⏹️.
 3. Reply in Feishu to steer the agent. Send `/help` to see the available commands or `/status` to check the current channel. Both work without interrupting a turn. Other slash commands and messages with images still go to the agent.
 4. Tap the pill to 归位, close/archive the channeled session, or channel another session to move the séance. Archiving the session (closing its window) also 归位 and the bot confirms in Feishu.
 

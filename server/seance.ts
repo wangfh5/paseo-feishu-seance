@@ -200,12 +200,23 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
   return true;
 }
 
+// 取出本轮已写的正文并清空缓存。每种结束方式都要取，否则正文会混进下一轮的卡片
+function takeTurnText(): string {
+  const text = [...turnTexts.values()].filter((t) => t.trim().length > 0).join("\n\n");
+  const toolNote = text && turnToolCalls > 0 ? `\n——（本轮 ${turnToolCalls} 次工具调用）` : "";
+  turnTexts = new Map();
+  turnToolCalls = 0;
+  return text + toolNote;
+}
+
 function onStreamEvent(stream: PaseoAgentTimelineEvent) {
   const event = stream.event;
   switch (event.type) {
     case "timeline": {
       const item = event.item;
       if (item.type === "assistant_message") {
+        // Paseo 在 turn_failed 之前补的报错副本，内容由下面的 ❌ 通知负责
+        if (item.text.startsWith("[System Error]")) break;
         // 不同 provider 的增量推送语义不同：有的是 delta，有的是累计全文。
         // 启发式：新文本以旧文本为前缀则视为累计（覆盖），否则视为 delta（追加）。
         const key = item.messageId ?? "anon";
@@ -217,30 +228,28 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       break;
     }
     case "turn_completed": {
-      const parts = [...turnTexts.values()].filter((t) => t.trim().length > 0);
-      const toolNote = turnToolCalls > 0 ? `\n——（本轮 ${turnToolCalls} 次工具调用）` : "";
-      turnTexts = new Map();
-      turnToolCalls = 0;
-      if (parts.length > 0) {
+      const text = takeTurnText();
+      if (text) {
         forwardedTurns += 1;
-        void sendToFeishu(parts.join("\n\n") + toolNote);
+        void sendToFeishu(text);
       }
       break;
     }
     case "permission_requested":
       void sendToFeishu(`⚠️ 有待批准：${event.request.title ?? event.request.name}，请回桌面处理`);
       break;
-    case "turn_failed":
-      // 失败的 turn 不会再有 turn_completed，不清空的话，这些正文会混进下一轮的卡片
-      turnTexts = new Map();
-      turnToolCalls = 0;
-      void sendToFeishu(`❌ 本轮出错：${event.error}`);
+    case "turn_failed": {
+      const text = takeTurnText();
+      // Paseo 有时把正常回复误报成错误，这时正文里已有同样的内容，不再重复
+      const notice = text.includes(event.error.trim()) ? "❌ 本轮被标记为出错" : `❌ 本轮出错：${event.error}`;
+      void sendToFeishu(text ? `${text}\n\n${notice}` : notice);
       break;
-    case "turn_canceled":
-      // 被打断的 turn 同样没有 turn_completed
-      turnTexts = new Map();
-      turnToolCalls = 0;
+    }
+    case "turn_canceled": {
+      const text = takeTurnText();
+      if (text) void sendToFeishu(`${text}\n\n⏹️ 本轮被打断，以上是打断前的内容`);
       break;
+    }
   }
 }
 
