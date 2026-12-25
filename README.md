@@ -77,7 +77,7 @@ Reload after changing the config: `paseo plugin reload feishu-seance`.
 ## Usage
 
 1. Open an agent tab, **⌘K** → "通灵到飞书 (Feishu séance)". The bot confirms in Feishu (🔮 已降灵), and the "通灵中" pill appears on that session.
-2. Every completed turn is pushed to Feishu as a card.
+2. Every completed turn is pushed to Feishu as a card. If a turn fails or is interrupted, the text written so far is pushed too, marked ❌ or ⏹️.
 3. Reply in Feishu to steer the agent. Send `/help` to see the available commands or `/status` to check the current channel. Both work without interrupting a turn. Other slash commands and messages with images still go to the agent.
 4. Tap the pill to 归位, close/archive the channeled session, or channel another session to move the séance. Archiving the session (closing its window) also 归位 and the bot confirms in Feishu.
 
@@ -88,7 +88,7 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 ## Known limitations
 
 - After a plugin reload or daemon restart, the timeline and archive watches are rebuilt lazily on the first RPC (the pill's sync loop triggers it within 5 s; re-channeling works too). Turns completed in that gap are not pushed.
-- The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/status`, get no reply.
+- The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/help` and `/status`, get no reply.
 - Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. The plugin drops repeats by `message_id`, but only in memory: after a reload or restart, a message handled before it can still arrive again, and a stale unhandled one can arrive as a fresh prompt.
 - Permission requests are push-only; approval still requires the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
