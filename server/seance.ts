@@ -1,3 +1,4 @@
+import { dispatchCommand } from "./commands";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -437,10 +438,14 @@ async function onFeishuMessage(data: {
       log("failed to parse message content:", content.slice(0, 200));
       return;
     }
-    if (text === "/status") {
-      await sendToFeishu(
-        binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
-      );
+    const reply = await dispatchCommand(text, {
+      status: {
+        usage: "/status 查看当前通灵会话",
+        run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
+      },
+    }, imageKeys.length > 0);
+    if (reply !== undefined) {
+      await sendToFeishu(reply);
       return;
     }
     if (!text && imageKeys.length === 0) {
