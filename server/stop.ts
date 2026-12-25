@@ -5,9 +5,11 @@ import { promisify } from "node:util";
 import type { Control } from "./control";
 
 // The plugin SDK exposes send() but no cancel operation on an agent handle.
-async function interrupt(id: string) {
+// The CLI exits with 0 even if the daemon refuses, so check which agents it reports as stopped.
+async function interrupt(id: string): Promise<boolean> {
   const home = process.env.PASEO_HOME || join(homedir(), ".paseo");
-  await promisify(execFile)("paseo", ["agent", "stop", id, "--home", home], { timeout: 10_000 });
+  const { stdout } = await promisify(execFile)("paseo", ["agent", "stop", id, "--json", "--home", home], { timeout: 10_000 });
+  return JSON.parse(stdout).agentIds.includes(id);
 }
 
 export async function stopTurn({ api, binding, current, sentAt }: Control, stop = interrupt) {
@@ -20,8 +22,9 @@ export async function stopTurn({ api, binding, current, sentAt }: Control, stop 
   const started = agent.activeTurn?.startedAt;
   if (started && Date.parse(started) > sentAt) return "任务已切换，请重新发送 /stop。";
   try {
-    await stop(agentId);
-    return "已请求停止当前任务，通灵保持连接。";
+    return await stop(agentId)
+      ? "已停止当前任务，通灵保持连接。"
+      : "没有停下任务，它可能刚好结束，也可能仍在运行。请用桌面端确认。";
   } catch {
     return "未能确认停止，请检查主机上的 Paseo CLI 或在桌面端停止任务。";
   }

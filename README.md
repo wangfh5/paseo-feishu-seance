@@ -70,26 +70,30 @@ Then create `~/.paseo/feishu-seance.config.json` from [feishu-seance.config.exam
 | `chatId` | Outbound target chat (your private chat with the bot) |
 | `allowedChatIds` | Inbound whitelist; defaults to `[chatId]` |
 
+Only a missing file starts the plugin in dry-run mode. If the file is unreadable, malformed, or missing a required string, startup reports the path and the problem. Check that `allowedChatIds` is an array of non-empty strings. Omit it to accept the target chat only, or set it to `[]` to reject all inbound messages. Correct any errors before reloading.
+
 Reload after changing the config: `paseo plugin reload feishu-seance`.
 
 ## Usage
 
 1. Open an agent tab, **⌘K** → "通灵到飞书 (Feishu séance)". The bot confirms in Feishu (🔮 已降灵), and the "通灵中" pill appears on that session.
-2. Every completed turn is pushed to Feishu as a card.
+2. Every completed turn is pushed to Feishu as a card. If a turn fails or is interrupted, the text written so far is pushed too, marked ❌ or ⏹️.
 3. Reply in Feishu to steer the agent. Send `/help` to see the available commands or `/status` to check the current channel. Both work without interrupting a turn. Other slash commands and messages with images still go to the agent.
 4. Tap the pill to 归位, close/archive the channeled session, or channel another session to move the séance. Archiving the session (closing its window) also 归位 and the bot confirms in Feishu.
 
-Send `/stop` in the configured private chat to interrupt the current turn and keep the session connected. The daemon needs `paseo agent stop` on its PATH and the correct local `PASEO_HOME`. An idle session stays idle.
+Send `/stop` in the configured private chat to interrupt the current turn and stay connected. This needs the `paseo` CLI on the daemon's PATH.
+
+Send `/sessions` there to list the sessions in the current workspace, most recently used first (`/sessions all` includes subagents), and `/switch <id>` to move the séance to one of them. The first few characters of the ID are enough. The previous agent keeps running.
 
 ### Multiple daemons
 
-You can install the plugin on several daemons with the same bot. Feishu's long connection is **cluster mode, not broadcast**: when several clients share one app, each inbound event is delivered to a *random* one of them. The plugin therefore only holds a connection while channeled (降灵) — an idle daemon stays offline and can no longer swallow prompts meant for the channeled one. Channeling a session on another daemon takes over: the bot's latest 🔮 已降灵 announcement (sent as plain text) marks the current séance, and a daemon that finds a newer announcement than its own yields — it 归位s and drops its connection. It checks every two minutes and before forwarding each message; a message Feishu hands to the superseded daemon in between is not delivered, and the bot says so and asks you to resend. A séance bound before this check existed does not yield until you channel it again.
+You can install the plugin on several daemons with the same bot. Feishu's long connection is **cluster mode, not broadcast**: when several clients share one app, each inbound event is delivered to a *random* one of them. The plugin therefore only holds a connection while channeled (降灵) — an idle daemon stays offline and can no longer swallow prompts meant for the channeled one. Channeling a session on another daemon takes over: the bot's latest 🔮 已降灵 announcement (sent as plain text) marks the current séance, and a daemon that finds a newer announcement than its own yields — it 归位s and drops its connection. It checks every two minutes and before forwarding each message; a message Feishu hands to the superseded daemon in between is left unacknowledged, so Feishu redelivers it to the current séance, usually in about 20 seconds. Resend only if neither ✅ 已送达 nor a command reply appears. A séance bound before this check existed does not yield until you channel it again.
 
 ## Known limitations
 
 - After a plugin reload or daemon restart, the timeline and archive watches are rebuilt lazily on the first RPC (the pill's sync loop triggers it within 5 s; re-channeling works too). Turns completed in that gap are not pushed.
-- The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/status`, get no reply.
-- Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. There is **no `message_id` dedup yet** — a stale message can arrive as a fresh prompt after recovery.
+- The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/help` and `/status`, get no reply.
+- Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. The plugin drops repeats by `message_id`, but only in memory: after a reload or restart, a message handled before it can still arrive again, and a stale unhandled one can arrive as a fresh prompt.
 - Permissions stay in Paseo by default. Unsupported requests, including incomplete plans, require the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
 
