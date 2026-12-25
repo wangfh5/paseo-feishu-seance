@@ -85,6 +85,8 @@ Send `/stop` in the configured private chat to interrupt the current turn and st
 
 Send `/sessions` there to list the sessions in the current workspace, most recently used first (`/sessions all` includes subagents), and `/switch <id>` to move the séance to one of them. The first few characters of the ID are enough. The previous agent keeps running.
 
+Send `/new [title]` to start a blank agent in the same workspace and move the séance to it. It uses the current agent's model, permission mode and thinking level; its tools and environment are not copied. The optional title is a single line of up to 100 characters.
+
 ### Multiple daemons
 
 You can install the plugin on several daemons with the same bot. Feishu's long connection is **cluster mode, not broadcast**: when several clients share one app, each inbound event is delivered to a *random* one of them. The plugin therefore only holds a connection while channeled (降灵) — an idle daemon stays offline and can no longer swallow prompts meant for the channeled one. Channeling a session on another daemon takes over: the bot's latest 🔮 已降灵 announcement (sent as plain text) marks the current séance, and a daemon that finds a newer announcement than its own yields — it 归位s and drops its connection. It checks every two minutes and before forwarding each message; a message Feishu hands to the superseded daemon in between is left unacknowledged, so Feishu redelivers it to the current séance, usually in about 20 seconds. Resend only if neither ✅ 已送达 nor a command reply appears. A séance bound before this check existed does not yield until you channel it again.
@@ -96,8 +98,6 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 - Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. The plugin drops repeats by `message_id`, but only in memory: after a reload or restart, a message handled before it can still arrive again, and a stale unhandled one can arrive as a fresh prompt.
 - Permission requests are push-only; approval still requires the desktop client.
 - Tool calls are counted, not detailed; very long replies are not split.
-
-Send `/new [title]` in the configured private chat to start a blank agent in the same workspace with the current provider and model. The optional title is a single line of up to 100 characters. The old session keeps running. The next message starts the new agent’s first turn.
 
 ## Tests
 

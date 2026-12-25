@@ -6,11 +6,11 @@ Send `/stop` in the configured private chat to interrupt the current turn and st
 
 Send `/sessions` there to list the sessions in the current workspace, most recently used first (`/sessions all` includes subagents), and `/switch <id>` to move the séance to one of them. The first few characters of the ID are enough. The previous agent keeps running.
 
+Send `/new [title]` to start a blank agent in the same workspace and move the séance to it. It uses the current agent's model, permission mode and thinking level; its tools and environment are not copied. The optional title is a single line of up to 100 characters.
+
 Setup needs a self-built Feishu app. In the Feishu developer console, create an enterprise self-built app, add the bot capability, grant `im:message` and `im:message:send_as_bot`, choose long connection for event subscription and subscribe to `im.message.receive_v1`, then publish a version. Publishing may need approval from your tenant admin. Open a private chat with the bot and send it one message.
 
 Then create `~/.paseo/feishu-seance.config.json` with `appId`, `appSecret`, `chatId` (the private chat that receives replies) and `allowedChatIds` (chats allowed to send prompts, defaulting to `chatId`). The Feishu client does not show the chat id: put any placeholder in `chatId`, reload the plugin, start a séance, message the bot, and read the real `oc_...` id from the plugin logs, which record the rejected chat. Set `FEISHU_SEANCE_CONFIG` to use another path. Without a config the plugin runs in dry-run mode and only writes outgoing messages to its log.
-
-Send `/new [title]` in the configured private chat to start a blank agent in the same workspace with the current provider and model. The optional title is a single line of up to 100 characters. The old session keeps running. The next message starts the new agent’s first turn.
 
 The bot is a remote prompt channel into your machine. Anyone whose messages reach an allowed chat can drive the connected agent with that agent's permissions, so keep `allowedChatIds` to your own private chat. The app secret stays on the daemon. The plugin talks only to Feishu's open platform: it sends agent replies and notifications there, and downloads images you send to a temporary file that is deleted after it is forwarded. The current séance is saved to `feishu-seance.state.json` next to the config so it survives a daemon restart.
 

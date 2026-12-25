@@ -20,7 +20,7 @@ function setup(rows, { current = () => true, agentId = here.id } = {}) {
   };
   const ctx = { binding: { workspaceId: "w", agentId }, current, api: { agents: { list } } };
   return { calls, list: (arg = "") => listSessions(ctx, arg),
-    pick: arg => switchSession(ctx, arg, async (_, id) => { calls.push(id); return "switched"; }) };
+    pick: arg => switchSession(ctx, arg, async (_, id) => { calls.push(id); return true; }) };
 }
 const everything = [here, elsewhere, archived, child, asleep, other];
 
@@ -42,7 +42,7 @@ test("switch accepts any unique prefix and refuses ambiguous, unknown and curren
   assert.match(await pick("2222"), /多输入几位/);
   for (const arg of [elsewhere.id, archived.id, here.id, "missing"]) await pick(arg);
   assert.deepEqual(calls, []);
-  for (const arg of ["22222", "33", "2222A", "4"]) assert.equal(await pick(arg), "switched");
+  for (const arg of ["22222", "33", "2222A", "4"]) assert.match(await pick(arg), /已切换/);
   assert.deepEqual(calls, [other.id, asleep.id, "2222aaaa-1111", child.id]);
   assert.match(await pick(""), /当前工作区的会话/);
 });

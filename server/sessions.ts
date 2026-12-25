@@ -42,7 +42,7 @@ export async function listSessions(ctx: Control, argument: string): Promise<stri
 export async function switchSession(
   ctx: Control,
   selector: string,
-  switchTo: (ctx: Control, id: string) => Promise<string>,
+  switchTo: (ctx: Control, id: string) => Promise<boolean>,
 ): Promise<string> {
   if (!selector) return listSessions(ctx, "");
   const agents = await workspaceAgents(ctx);
@@ -51,5 +51,6 @@ export async function switchSession(
   if (!matches.length) return "未找到此会话，请用 /sessions 查看。";
   if (matches.length > 1) return `有 ${matches.length} 个会话的 ID 以此开头，请多输入几位。`;
   const { id } = matches[0];
-  return id === ctx.binding.agentId ? "已经是当前会话。" : switchTo(ctx, id);
+  if (id === ctx.binding.agentId) return "已经是当前会话。";
+  return await switchTo(ctx, id) ? "已切换会话，可用 /status 查看。" : "会话已变更或不可用，请重新确认。";
 }
