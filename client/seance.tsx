@@ -46,7 +46,7 @@ export function contributeClient(client: PluginClientContext) {
         behavior: {
           kind: "action",
           async onPress() {
-            await client.rpc(seanceUnbind, {});
+            await client.rpc(seanceUnbind, { agentId: binding.agentId });
           },
         },
       },
@@ -65,7 +65,7 @@ export function contributeClient(client: PluginClientContext) {
       (update.kind === "remove" && update.agentId === currentAgentId) ||
       (update.kind === "upsert" && update.agent?.id === currentAgentId && Boolean(update.agent.archivedAt));
     if (!gone) return;
-    void client.rpc(seanceUnbind, {}).then(() => void sync());
+    void client.rpc(seanceUnbind, { agentId: currentAgentId }).then(() => void sync());
   });
 
   void sync();

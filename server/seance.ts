@@ -1,10 +1,16 @@
+import { dispatchCommand } from "./commands";
+import { controlGate, type Control, type Incoming } from "./control";
+import { listSessions, switchSession } from "./sessions";
+import { stopTurn } from "./stop";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { parseConfigText } from "./jsonc";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type * as Lark from "@larksuiteoapi/node-sdk";
+import { loadFeishuConfig, resolveConfigPath } from "./config";
+import { parseConfigText } from "./jsonc";
 import { seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -41,11 +47,9 @@ interface FeishuConfig {
 // 没有配置时进入 dry-run：出站消息只写插件日志，入站长连接不启动。
 const dataDir = join(homedir(), ".paseo");
 const legacyConfigPath = join(dataDir, "feishu-relay.config.json");
-const configPath =
-  process.env.FEISHU_SEANCE_CONFIG ??
-  (existsSync(join(dataDir, "feishu-seance.config.json"))
-    ? join(dataDir, "feishu-seance.config.json")
-    : legacyConfigPath);
+const configPath = resolveConfigPath(
+  process.env.FEISHU_SEANCE_CONFIG, join(dataDir, "feishu-seance.config.json"), legacyConfigPath, existsSync,
+);
 const statePath = join(dirname(configPath), "feishu-seance.state.json");
 
 let config: FeishuConfig | null = null;
@@ -71,6 +75,10 @@ let ownershipTimer: ReturnType<typeof setInterval> | null = null;
 // 让位检查的扫描起点（秒）：每次只扫上次检查之后的消息
 let ownershipCheckedFrom: string | null = null;
 
+// 处理过的飞书消息 id：没在 3 秒内确认的消息会被重投（比如图片下载慢），靠它避免转发两遍。
+// 只留最近 1000 条，插件重启后清空。
+const handledMessageIds = new Set<string>();
+
 // 一个 turn 内 assistant_message 可能增量推送，按 messageId 聚合，turn 结束时一次性发出
 let turnTexts = new Map<string, string>();
 let turnToolCalls = 0;
@@ -81,21 +89,6 @@ function log(...args: unknown[]) {
 
 function readConfigFile(): unknown {
   return parseConfigText(readFileSync(configPath, "utf8"));
-}
-
-function loadConfig(): FeishuConfig | null {
-  try {
-    if (!existsSync(configPath)) return null;
-    const raw = readConfigFile() as FeishuConfig;
-    if (!raw.appId || !raw.appSecret || !raw.chatId) {
-      log("config missing appId/appSecret/chatId, dry-run mode");
-      return null;
-    }
-    return raw as FeishuConfig;
-  } catch (error) {
-    console.error("[feishu-seance] failed to read config:", error);
-    return null;
-  }
 }
 
 function loadState() {
@@ -212,12 +205,24 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
   return true;
 }
 
+// 取出本轮已写的正文并清空缓存。每种结束方式都要取，否则正文会混进下一轮的卡片
+function takeTurnText(): string {
+  const text = [...turnTexts.values()].filter((t) => t.trim().length > 0).join("\n\n");
+  const toolNote = text && turnToolCalls > 0 ? `\n——（本轮 ${turnToolCalls} 次工具调用）` : "";
+  turnTexts = new Map();
+  turnToolCalls = 0;
+  return text + toolNote;
+}
+
 function onStreamEvent(stream: PaseoAgentTimelineEvent) {
+  if (!binding || stream.agentId !== binding.agentId) return;
   const event = stream.event;
   switch (event.type) {
     case "timeline": {
       const item = event.item;
       if (item.type === "assistant_message") {
+        // Paseo 在 turn_failed 之前补的报错副本，内容由下面的 ❌ 通知负责
+        if (item.text.startsWith("[System Error]")) break;
         // 不同 provider 的增量推送语义不同：有的是 delta，有的是累计全文。
         // 启发式：新文本以旧文本为前缀则视为累计（覆盖），否则视为 delta（追加）。
         const key = item.messageId ?? "anon";
@@ -229,22 +234,28 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       break;
     }
     case "turn_completed": {
-      const parts = [...turnTexts.values()].filter((t) => t.trim().length > 0);
-      const toolNote = turnToolCalls > 0 ? `\n——（本轮 ${turnToolCalls} 次工具调用）` : "";
-      turnTexts = new Map();
-      turnToolCalls = 0;
-      if (parts.length > 0) {
+      const text = takeTurnText();
+      if (text) {
         forwardedTurns += 1;
-        void sendToFeishu(parts.join("\n\n") + toolNote);
+        void sendToFeishu(text);
       }
       break;
     }
     case "permission_requested":
       void sendToFeishu(`⚠️ 有待批准：${event.request.title ?? event.request.name}，请回桌面处理`);
       break;
-    case "turn_failed":
-      void sendToFeishu(`❌ 本轮出错：${event.error}`);
+    case "turn_failed": {
+      const text = takeTurnText();
+      // Paseo 有时把正常回复误报成错误，这时正文里已有同样的内容，不再重复
+      const notice = text.includes(event.error.trim()) ? "❌ 本轮被标记为出错" : `❌ 本轮出错：${event.error}`;
+      void sendToFeishu(text ? `${text}\n\n${notice}` : notice);
       break;
+    }
+    case "turn_canceled": {
+      const text = takeTurnText();
+      if (text) void sendToFeishu(`${text}\n\n⏹️ 本轮被打断，以上是打断前的内容`);
+      break;
+    }
   }
 }
 
@@ -400,23 +411,48 @@ function parsePostContent(content: string): { text: string; imageKeys: string[] 
   return { text: texts.join("\n").trim(), imageKeys };
 }
 
+const runControl = controlGate();
+
+// 按到达顺序逐条处理：紧跟在 /switch 后面的消息要等切换完成，否则会发给旧会话。
+// 最多等 10 秒，免得一张下载卡住的图片把后面的 /stop 也堵住
+let inbound: Promise<void> = Promise.resolve();
+function queueFeishuMessage(data: Parameters<typeof onFeishuMessage>[0]): Promise<void> {
+  const handled = inbound.then(() => onFeishuMessage(data));
+  inbound = Promise.race([handled, sleep(10_000)]);
+  return handled;
+}
+
 async function onFeishuMessage(data: {
   sender?: { sender_id?: { open_id?: string } };
-  message?: { chat_id?: string; content?: string; message_type?: string; message_id?: string };
+  message?: Incoming;
 }) {
   log("inbound event:", JSON.stringify(data.message ?? {}).slice(0, 300));
   try {
-    const chatId = data.message?.chat_id;
-    if (!chatId || !config) return;
+    const message = data.message;
+    const chatId = message?.chat_id;
+    if (!message || !chatId || !config) return;
+    const target = config.chatId;
+    const original = binding;
     const allowed = config.allowedChatIds ?? [config.chatId];
     if (!allowed.includes(chatId)) {
       log("rejected message from non-whitelisted chat:", chatId);
       return;
     }
-    // 本机若已被别处的降灵取代，这条消息是飞书误投过来的，转不出去，只能提示重发
-    if (await yieldIfSuperseded("；刚才这条消息没送达，请重发")) return;
+    // 本机若已被别处的降灵取代，这条消息是飞书误投过来的。SDK 要等本函数返回才回确认，
+    // 而让位会先断开长连接，确认发不出去，飞书约 15 秒后就会把消息（含图片）重投给仍在线的连接。
+    // 所以别改成先确认再断开，也别让用户立刻重发，否则新会话会收到两遍。
+    if (await yieldIfSuperseded("；刚才这条消息飞书会自动转投，通常约 20 秒，没看到「✅ 已送达」或命令回复再重发")) return;
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
+    // 放在让位检查之后：让位的消息没有处理，若很快又在本机降灵，重投过来时还要照常转发
+    if (messageId) {
+      if (handledMessageIds.has(messageId)) {
+        log("duplicate delivery ignored:", messageId);
+        return;
+      }
+      handledMessageIds.add(messageId);
+      if (handledMessageIds.size > 1000) handledMessageIds.delete(handledMessageIds.values().next().value!);
+    }
     const content = data.message?.content ?? "{}";
     let text = "";
     let imageKeys: string[] = [];
@@ -436,10 +472,27 @@ async function onFeishuMessage(data: {
       log("failed to parse message content:", content.slice(0, 200));
       return;
     }
-    if (text === "/status") {
-      await sendToFeishu(
-        binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
-      );
+    const control = (run: (context: Control) => Promise<string>) =>
+      runControl(message, target, paseoApi, original, () => original === binding, run);
+    const reply = await dispatchCommand(text, {
+      stop: { usage: "/stop 停止当前任务，保留通灵", run: () => control((ctx) => stopTurn(ctx)) },
+      status: {
+        usage: "/status 查看当前通灵会话",
+        run: () => binding ? `🔮 通灵中：${binding.title ?? binding.agentId}` : "尚未降灵。去桌面端 ⌘K 执行「通灵到飞书」",
+      },
+      sessions: {
+        usage: "/sessions 列出当前工作区的会话，/sessions all 包括子 agent",
+        takesArgument: true,
+        run: (argument) => control((ctx) => listSessions(ctx, argument)),
+      },
+      switch: {
+        usage: "/switch 会话ID 切换到该会话，只需输入前几位",
+        takesArgument: true,
+        run: (id) => control((ctx) => switchSession(ctx, id, switchTo)),
+      },
+    }, imageKeys.length > 0);
+    if (reply !== undefined) {
+      await sendToFeishu(reply);
       return;
     }
     if (!text && imageKeys.length === 0) {
@@ -474,7 +527,7 @@ function connectFeishuWs() {
   if (wsClient || !config) return;
   const LarkSdk = loadLark();
   const dispatcher = new LarkSdk.EventDispatcher({}).register({
-    "im.message.receive_v1": onFeishuMessage,
+    "im.message.receive_v1": queueFeishuMessage,
   });
   wsClient = new LarkSdk.WSClient({
     appId: config.appId,
@@ -504,7 +557,7 @@ function disconnectFeishuWs() {
 
 // 模块加载时初始化一次（插件子进程随 contribute 一起求值）。
 // 有持久化绑定（daemon/插件重启恢复）时立即重连长连接。
-config = loadConfig();
+config = loadFeishuConfig(configPath, readConfigFile);
 ensureLarkClient();
 loadState();
 if (binding) connectFeishuWs();
@@ -515,16 +568,51 @@ export function handleBind(
   { paseo }: PluginHandlerContext,
 ): RpcOutput<typeof seanceBind> {
   ensureSession(paseo);
+  activateBinding(input);
+  return { ok: true, configured: config !== null };
+}
+
+// Leave the current subscription in place until the new agent is ready and still eligible.
+async function switchTo(ctx: Control, agentId: string): Promise<string> {
+  const handle = ctx.api.agents.ref(agentId);
+  const subscription = handle.timeline.subscribe(onStreamEvent);
+  let adopted = false;
+  try {
+    await subscription.ready;
+    const agent = (await handle.refresh())?.agent;
+    if (!ctx.current() || !agent || agent.id !== agentId || agent.workspaceId !== ctx.binding.workspaceId ||
+        agent.archivedAt || agent.providerUnavailable) {
+      return "会话已变更或不可用，请重新确认。";
+    }
+    activateBinding({ agentId, workspaceId: ctx.binding.workspaceId, title: agent.title ?? undefined }, subscription);
+    adopted = true;
+    return "已切换会话，可用 /status 查看。";
+  } finally {
+    if (!adopted) subscription();
+  }
+}
+
+function activateBinding(input: RpcInput<typeof seanceBind>, subscription?: () => void) {
   const next: Binding = {
     agentId: input.agentId,
     workspaceId: input.workspaceId,
     title: input.title,
     boundAt: new Date().toISOString(),
   };
+  // 换了会话：旧会话写到一半的正文先单独发出，免得混进新会话的卡片
+  if (binding && binding.agentId !== next.agentId) {
+    const text = takeTurnText();
+    if (text) void sendToFeishu(`${text}\n\n🔀 已离开「${binding.title ?? binding.agentId}」，它的后续内容不再发到这里`);
+  }
   binding = next;
   ownershipCheckedFrom = null;
   saveState();
-  subscribeBoundAgent();
+  if (subscription) {
+    unsubscribeTimeline?.();
+    unsubscribeTimeline = subscription;
+  } else {
+    subscribeBoundAgent();
+  }
   connectFeishuWs();
   void announceSeance(input.title ?? input.agentId).then((sent) => {
     if (!sent || binding !== next) return;
@@ -532,11 +620,11 @@ export function handleBind(
     next.announcedAt = sent.at;
     saveState();
   });
-  return { ok: true, configured: config !== null };
 }
 
-export function handleUnbind(): RpcOutput<typeof seanceUnbind> {
-  releaseBinding();
+export function handleUnbind(input: RpcInput<typeof seanceUnbind>): RpcOutput<typeof seanceUnbind> {
+  // 桌面端每 5 秒才同步一次，它要归位的可能是已经切走的旧会话
+  if (!input.agentId || input.agentId === binding?.agentId) releaseBinding();
   return { ok: true };
 }
 
