@@ -242,6 +242,9 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       void sendToFeishu(`⚠️ 有待批准：${event.request.title ?? event.request.name}，请回桌面处理`);
       break;
     case "turn_failed":
+      // 失败的 turn 不会再有 turn_completed，不清空的话，这些正文会混进下一轮的卡片
+      turnTexts = new Map();
+      turnToolCalls = 0;
       void sendToFeishu(`❌ 本轮出错：${event.error}`);
       break;
   }
