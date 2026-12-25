@@ -236,6 +236,11 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       turnToolCalls = 0;
       void sendToFeishu(`❌ 本轮出错：${event.error}`);
       break;
+    case "turn_canceled":
+      // 被打断的 turn 同样没有 turn_completed
+      turnTexts = new Map();
+      turnToolCalls = 0;
+      break;
   }
 }
 

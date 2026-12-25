@@ -19,6 +19,19 @@ test("exact command matches and arguments stay out of the prompt path", async ()
   }
 });
 
+test("text after a command is reported as not forwarded", async () => {
+  assert.match(await dispatchCommand("/status fix this", commands), /没有发给 agent/);
+  assert.match(await dispatchCommand("/help me", commands), /没有发给 agent/);
+  assert.doesNotMatch(await dispatchCommand("/help", commands), /没有发给 agent/);
+});
+
+test("command names ignore case and accept a full-width slash", async () => {
+  assert.equal(await dispatchCommand("/Status", commands), "active");
+  assert.equal(await dispatchCommand("／status", commands), "active");
+  assert.match(await dispatchCommand("/HELP", commands), /飞书通灵/);
+  assert.equal(await dispatchCommand("/Users/me/a.py 报错", commands), undefined);
+});
+
 test("a caption with attachments is still a prompt", async () => {
   assert.equal(await dispatchCommand("/help", commands, true), undefined);
 });
