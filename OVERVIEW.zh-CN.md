@@ -4,6 +4,8 @@
 
 在配置的机器人私聊中发送 `/stop` 可中断当前任务并保留通灵。主机的 PATH 中需要有 `paseo` 命令。
 
+在同一个私聊中发送 `/sessions` 可列出当前工作区的会话，最近用过的在前（`/sessions all` 包括子 agent）；发送 `/switch 会话ID` 可切换通灵，ID 只需输入能区分的前几位。原来的 agent 会继续运行。
+
 使用前需要一个飞书企业自建应用。在飞书开放平台开发者后台创建企业自建应用，添加机器人能力，开通 `im:message` 和 `im:message:send_as_bot` 权限，事件订阅选择「使用长连接接收事件」并订阅 `im.message.receive_v1`，然后创建并发布版本。发布可能需要租户管理员审批。最后在飞书里打开与机器人的私聊，随便发一条消息。
 
 然后创建 `~/.paseo/feishu-seance.config.json`，填写 `appId`、`appSecret`、`chatId`（接收回复的私聊）和 `allowedChatIds`（允许发 prompt 的会话，默认只有 `chatId`）。飞书客户端不显示会话 id：先在 `chatId` 里随便填一个占位值，重载插件，发起一次通灵，再给机器人发条消息，再从插件日志里被拒绝的会话记录中读出真正的 `oc_...`。也可以用环境变量 `FEISHU_SEANCE_CONFIG` 指定其他路径。没有配置时插件进入 dry-run 模式，出站消息只写进插件日志。

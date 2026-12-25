@@ -17,7 +17,7 @@ export const seanceBind = defineRpc({
 
 export const seanceUnbind = defineRpc({
   name: "seance.unbind",
-  input: z.object({}),
+  input: z.object({ agentId: z.string().optional() }),
   output: z.object({ ok: z.boolean() }),
 });
 

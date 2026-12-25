@@ -4,6 +4,8 @@ While the séance is active, each completed turn is sent to Feishu as a Markdown
 
 Send `/stop` in the configured private chat to interrupt the current turn and stay connected. This needs the `paseo` CLI on the daemon's PATH.
 
+Send `/sessions` there to list the sessions in the current workspace, most recently used first (`/sessions all` includes subagents), and `/switch <id>` to move the séance to one of them. The first few characters of the ID are enough. The previous agent keeps running.
+
 Setup needs a self-built Feishu app. In the Feishu developer console, create an enterprise self-built app, add the bot capability, grant `im:message` and `im:message:send_as_bot`, choose long connection for event subscription and subscribe to `im.message.receive_v1`, then publish a version. Publishing may need approval from your tenant admin. Open a private chat with the bot and send it one message.
 
 Then create `~/.paseo/feishu-seance.config.json` with `appId`, `appSecret`, `chatId` (the private chat that receives replies) and `allowedChatIds` (chats allowed to send prompts, defaulting to `chatId`). The Feishu client does not show the chat id: put any placeholder in `chatId`, reload the plugin, start a séance, message the bot, and read the real `oc_...` id from the plugin logs, which record the rejected chat. Set `FEISHU_SEANCE_CONFIG` to use another path. Without a config the plugin runs in dry-run mode and only writes outgoing messages to its log.
