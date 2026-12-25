@@ -1,5 +1,6 @@
 import { dispatchCommand } from "./commands";
 import { controlGate, type Control, type Incoming } from "./control";
+import { newSession } from "./new";
 import { listSessions, switchSession } from "./sessions";
 import { stopTurn } from "./stop";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -295,6 +296,12 @@ function ensureSession(paseo: PaseoApi) {
   paseoApi = paseo;
   if (!unsubscribeDirectory) {
     const unsubAgents = paseo.agents.subscribe((update: PaseoAgentUpdate) => {
+      // 新会话的标题由 Paseo 在第一条消息后生成，用户也可能改名
+      if (update.kind === "upsert" && update.agent.id === binding?.agentId && update.agent.title
+          && update.agent.title !== binding.title) {
+        binding.title = update.agent.title;
+        saveState();
+      }
       if (!boundAgentGone(update)) return;
       log("bound agent archived/removed, unbinding");
       releaseBinding("会话已关闭");
@@ -489,6 +496,11 @@ async function onFeishuMessage(data: {
         takesArgument: true,
         run: (id) => control((ctx) => switchSession(ctx, id, switchTo)),
       },
+      new: {
+        usage: "/new [标题] 新建会话并切换过去，沿用当前的模型和权限",
+        takesArgument: true,
+        run: (title) => control((ctx) => newSession(ctx, title, switchTo)),
+      },
     }, imageKeys.length > 0);
     if (reply !== undefined) {
       await sendToFeishu(reply);
@@ -572,7 +584,7 @@ export function handleBind(
 }
 
 // Leave the current subscription in place until the new agent is ready and still eligible.
-async function switchTo(ctx: Control, agentId: string): Promise<string> {
+async function switchTo(ctx: Control, agentId: string): Promise<boolean> {
   const handle = ctx.api.agents.ref(agentId);
   const subscription = handle.timeline.subscribe(onStreamEvent);
   let adopted = false;
@@ -581,11 +593,11 @@ async function switchTo(ctx: Control, agentId: string): Promise<string> {
     const agent = (await handle.refresh())?.agent;
     if (!ctx.current() || !agent || agent.id !== agentId || agent.workspaceId !== ctx.binding.workspaceId ||
         agent.archivedAt || agent.providerUnavailable) {
-      return "会话已变更或不可用，请重新确认。";
+      return false;
     }
-    activateBinding({ agentId, workspaceId: ctx.binding.workspaceId, title: agent.title ?? undefined }, subscription);
+    activateBinding({ agentId, workspaceId: ctx.binding.workspaceId, title: agent.title ?? "新会话" }, subscription);
     adopted = true;
-    return "已切换会话，可用 /status 查看。";
+    return true;
   } finally {
     if (!adopted) subscription();
   }
