@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type * as Lark from "@larksuiteoapi/node-sdk";
+import { loadFeishuConfig, resolveConfigPath } from "./config";
 import { seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -43,11 +44,9 @@ interface FeishuConfig {
 // 没有配置时进入 dry-run：出站消息只写插件日志，入站长连接不启动。
 const dataDir = join(homedir(), ".paseo");
 const legacyConfigPath = join(dataDir, "feishu-relay.config.json");
-const configPath =
-  process.env.FEISHU_SEANCE_CONFIG ??
-  (existsSync(join(dataDir, "feishu-seance.config.json"))
-    ? join(dataDir, "feishu-seance.config.json")
-    : legacyConfigPath);
+const configPath = resolveConfigPath(
+  process.env.FEISHU_SEANCE_CONFIG, join(dataDir, "feishu-seance.config.json"), legacyConfigPath, existsSync,
+);
 const statePath = join(dirname(configPath), "feishu-seance.state.json");
 
 let config: FeishuConfig | null = null;
@@ -73,6 +72,10 @@ let ownershipTimer: ReturnType<typeof setInterval> | null = null;
 // 让位检查的扫描起点（秒）：每次只扫上次检查之后的消息
 let ownershipCheckedFrom: string | null = null;
 
+// 处理过的飞书消息 id：没在 3 秒内确认的消息会被重投（比如图片下载慢），靠它避免转发两遍。
+// 只留最近 1000 条，插件重启后清空。
+const handledMessageIds = new Set<string>();
+
 // 一个 turn 内 assistant_message 可能增量推送，按 messageId 聚合，turn 结束时一次性发出
 let turnTexts = new Map<string, string>();
 let turnToolCalls = 0;
@@ -81,19 +84,8 @@ function log(...args: unknown[]) {
   console.log("[feishu-seance]", ...args);
 }
 
-function loadConfig(): FeishuConfig | null {
-  try {
-    if (!existsSync(configPath)) return null;
-    const raw = JSON.parse(readFileSync(configPath, "utf8"));
-    if (!raw.appId || !raw.appSecret || !raw.chatId) {
-      log("config missing appId/appSecret/chatId, dry-run mode");
-      return null;
-    }
-    return raw as FeishuConfig;
-  } catch (error) {
-    console.error("[feishu-seance] failed to read config:", error);
-    return null;
-  }
+function readConfigFile(): unknown {
+  return JSON.parse(readFileSync(configPath, "utf8"));
 }
 
 function loadState() {
@@ -210,12 +202,23 @@ async function yieldIfSuperseded(note = ""): Promise<boolean> {
   return true;
 }
 
+// 取出本轮已写的正文并清空缓存。每种结束方式都要取，否则正文会混进下一轮的卡片
+function takeTurnText(): string {
+  const text = [...turnTexts.values()].filter((t) => t.trim().length > 0).join("\n\n");
+  const toolNote = text && turnToolCalls > 0 ? `\n——（本轮 ${turnToolCalls} 次工具调用）` : "";
+  turnTexts = new Map();
+  turnToolCalls = 0;
+  return text + toolNote;
+}
+
 function onStreamEvent(stream: PaseoAgentTimelineEvent) {
   const event = stream.event;
   switch (event.type) {
     case "timeline": {
       const item = event.item;
       if (item.type === "assistant_message") {
+        // Paseo 在 turn_failed 之前补的报错副本，内容由下面的 ❌ 通知负责
+        if (item.text.startsWith("[System Error]")) break;
         // 不同 provider 的增量推送语义不同：有的是 delta，有的是累计全文。
         // 启发式：新文本以旧文本为前缀则视为累计（覆盖），否则视为 delta（追加）。
         const key = item.messageId ?? "anon";
@@ -227,22 +230,28 @@ function onStreamEvent(stream: PaseoAgentTimelineEvent) {
       break;
     }
     case "turn_completed": {
-      const parts = [...turnTexts.values()].filter((t) => t.trim().length > 0);
-      const toolNote = turnToolCalls > 0 ? `\n——（本轮 ${turnToolCalls} 次工具调用）` : "";
-      turnTexts = new Map();
-      turnToolCalls = 0;
-      if (parts.length > 0) {
+      const text = takeTurnText();
+      if (text) {
         forwardedTurns += 1;
-        void sendToFeishu(parts.join("\n\n") + toolNote);
+        void sendToFeishu(text);
       }
       break;
     }
     case "permission_requested":
       void sendToFeishu(`⚠️ 有待批准：${event.request.title ?? event.request.name}，请回桌面处理`);
       break;
-    case "turn_failed":
-      void sendToFeishu(`❌ 本轮出错：${event.error}`);
+    case "turn_failed": {
+      const text = takeTurnText();
+      // Paseo 有时把正常回复误报成错误，这时正文里已有同样的内容，不再重复
+      const notice = text.includes(event.error.trim()) ? "❌ 本轮被标记为出错" : `❌ 本轮出错：${event.error}`;
+      void sendToFeishu(text ? `${text}\n\n${notice}` : notice);
       break;
+    }
+    case "turn_canceled": {
+      const text = takeTurnText();
+      if (text) void sendToFeishu(`${text}\n\n⏹️ 本轮被打断，以上是打断前的内容`);
+      break;
+    }
   }
 }
 
@@ -416,10 +425,21 @@ async function onFeishuMessage(data: {
       log("rejected message from non-whitelisted chat:", chatId);
       return;
     }
-    // 本机若已被别处的降灵取代，这条消息是飞书误投过来的，转不出去，只能提示重发
-    if (await yieldIfSuperseded("；刚才这条消息没送达，请重发")) return;
+    // 本机若已被别处的降灵取代，这条消息是飞书误投过来的。SDK 要等本函数返回才回确认，
+    // 而让位会先断开长连接，确认发不出去，飞书约 15 秒后就会把消息（含图片）重投给仍在线的连接。
+    // 所以别改成先确认再断开，也别让用户立刻重发，否则新会话会收到两遍。
+    if (await yieldIfSuperseded("；刚才这条消息飞书会自动转投，通常约 20 秒，没看到「✅ 已送达」或命令回复再重发")) return;
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
+    // 放在让位检查之后：让位的消息没有处理，若很快又在本机降灵，重投过来时还要照常转发
+    if (messageId) {
+      if (handledMessageIds.has(messageId)) {
+        log("duplicate delivery ignored:", messageId);
+        return;
+      }
+      handledMessageIds.add(messageId);
+      if (handledMessageIds.size > 1000) handledMessageIds.delete(handledMessageIds.values().next().value!);
+    }
     const content = data.message?.content ?? "{}";
     let text = "";
     let imageKeys: string[] = [];
@@ -514,7 +534,7 @@ function disconnectFeishuWs() {
 
 // 模块加载时初始化一次（插件子进程随 contribute 一起求值）。
 // 有持久化绑定（daemon/插件重启恢复）时立即重连长连接。
-config = loadConfig();
+config = loadFeishuConfig(configPath, readConfigFile);
 ensureLarkClient();
 loadState();
 if (binding) connectFeishuWs();
