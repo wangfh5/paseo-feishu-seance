@@ -70,6 +70,10 @@ let ownershipTimer: ReturnType<typeof setInterval> | null = null;
 // 让位检查的扫描起点（秒）：每次只扫上次检查之后的消息
 let ownershipCheckedFrom: string | null = null;
 
+// 处理过的飞书消息 id：没在 3 秒内确认的消息会被重投（比如图片下载慢），靠它避免转发两遍。
+// 只留最近 1000 条，插件重启后清空。
+const handledMessageIds = new Set<string>();
+
 // 一个 turn 内 assistant_message 可能增量推送，按 messageId 聚合，turn 结束时一次性发出
 let turnTexts = new Map<string, string>();
 let turnToolCalls = 0;
@@ -414,6 +418,15 @@ async function onFeishuMessage(data: {
     if (await yieldIfSuperseded("；刚才这条消息飞书会自动转投，通常约 20 秒，没看到「✅ 已送达」再重发")) return;
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
+    // 放在让位检查之后：让位的消息没有处理，若很快又在本机降灵，重投过来时还要照常转发
+    if (messageId) {
+      if (handledMessageIds.has(messageId)) {
+        log("duplicate delivery ignored:", messageId);
+        return;
+      }
+      handledMessageIds.add(messageId);
+      if (handledMessageIds.size > 1000) handledMessageIds.delete(handledMessageIds.values().next().value!);
+    }
     const content = data.message?.content ?? "{}";
     let text = "";
     let imageKeys: string[] = [];
