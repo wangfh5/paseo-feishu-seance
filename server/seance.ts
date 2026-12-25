@@ -408,8 +408,10 @@ async function onFeishuMessage(data: {
       log("rejected message from non-whitelisted chat:", chatId);
       return;
     }
-    // 本机若已被别处的降灵取代，这条消息是飞书误投过来的，转不出去，只能提示重发
-    if (await yieldIfSuperseded("；刚才这条消息没送达，请重发")) return;
+    // 本机若已被别处的降灵取代，这条消息是飞书误投过来的。SDK 要等本函数返回才回确认，
+    // 而让位会先断开长连接，确认发不出去，飞书约 15 秒后就会把消息（含图片）重投给仍在线的连接。
+    // 所以别改成先确认再断开，也别让用户立刻重发，否则新会话会收到两遍。
+    if (await yieldIfSuperseded("；刚才这条消息飞书会自动转投，通常约 20 秒，没看到「✅ 已送达」再重发")) return;
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
     const content = data.message?.content ?? "{}";
