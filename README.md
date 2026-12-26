@@ -2,7 +2,7 @@
 
 **Hold a séance for a running [Paseo](https://paseo.sh) agent.** One keystroke channels the session you are watching into a Feishu (Lark) bot — the agent's spirit descends into the chat (降灵), and you keep the conversation going from your phone while away from your desk. Its replies arrive in Feishu as rendered Markdown cards; messages you send the bot possess the session as prompts. When you are back, one tap on the composer pill sends the spirit home (归位).
 
-> The Paseo plugin API is experimental. Requires Paseo **0.14.0** or newer; tested on 0.14.0.
+> The Paseo plugin API is experimental. Requires Paseo **0.14.0** or newer; last tested on 0.22.3.
 
 ## In action
 
@@ -12,7 +12,11 @@
 
 **Keep talking from Feishu.** The bot announces each séance and 归位 in your private chat. Messages you send it go to the agent as prompts, and the agent's reply comes back as a Markdown card.
 
-![Feishu private chat: séance confirmations, a message sent from Feishu, its delivery receipt, and the agent's reply card](docs/images/feishu-chat.png)
+![Feishu private chat: a message sent from Feishu, its delivery receipt, and the agent's reply card](docs/images/feishu-chat.png)
+
+**Control the séance with commands.** Send `/help` to see them: stop the current turn, list and switch sessions, or start a new one.
+
+![The bot's /help reply in Feishu, listing /help, /stop, /status, /sessions, /switch and /new](docs/images/commands.png)
 
 **See which session is channeled.** A "通灵中" pill sits above the channeled session's composer. Tap it to end the séance (归位).
 
