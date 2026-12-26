@@ -83,6 +83,21 @@ test("connect, hold a séance, disconnect during it, and connect another app wit
   assert.ok(fake.sent.slice(before).every(({ app }) => app === "cli_two"));
   assert.doesNotMatch(texts().join("\n"), /old reply/);
 
+  // Feishu refuses a card with a picture that was not uploaded, and other cards it cannot show.
+  const reply = (messageId, text) => {
+    emit({ agentId: "a1", event: { type: "timeline", item: { type: "assistant_message", messageId, text } } });
+    emit({ agentId: "a1", event: { type: "turn_completed" } });
+  };
+  reply("m3", "![Image](file:///tmp/a.png)\n\nSee ![chart](https://example.com/c.png) and `![x](y)`");
+  await until(() => texts().includes("[图片]\n\nSee [chart](https://example.com/c.png) and `![x](y)`"));
+  fake.send = () => {
+    fake.send = null;
+    throw Object.assign(new Error("400"), { response: { data: { code: 230099, msg: "card refused" } } });
+  };
+  reply("m4", "too many tables");
+  await until(() => texts().includes("too many tables"));
+  assert.deepEqual(JSON.parse(fake.sent.at(-1).content), { text: "too many tables" });
+
   seance.handleUnbind({});
   assert.doesNotMatch(output.join("\n"), new RegExp(SECRET));
 });

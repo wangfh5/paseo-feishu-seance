@@ -32,8 +32,13 @@ export function plainError(error: unknown): string {
   return data?.msg ? `${data.msg} (${data.code})` : e?.description || e?.message || "未知错误";
 }
 
+/** 卡片里只要有一张没上传到飞书的图片，整张卡片都会被拒收：网络图片改成链接，本机图片写成 [图片]，代码里的不动。 */
+export const withoutImages = (text: string) =>
+  text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|!\[([^\]]*)\]\(([^)]*)\)/g, (match, alt?: string, url?: string) =>
+    url === undefined ? match : /^https?:/.test(url) ? `[${alt || "图片"}](${url})` : "[图片]");
+
 export const markdownCard = (text: string) => JSON.stringify({
   schema: "2.0",
   config: { wide_screen_mode: true },
-  body: { elements: [{ tag: "markdown", content: text }] },
+  body: { elements: [{ tag: "markdown", content: withoutImages(text) }] },
 });
