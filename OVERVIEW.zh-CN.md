@@ -12,7 +12,7 @@
 
 第二台电脑，或者已经有应用时，点「选择应用」，扫码后选那个应用。装了本插件的几台电脑可以共用一个应用，每台都用同一个飞书账号扫码。不要选 Homebot Channels 或其他程序在用的应用：飞书会把每条消息随机发给其中一个连接，消息会丢。
 
-应用会申请三项权限：`im:message:send_as_bot` 用来发消息，`im:message.p2p_msg:readonly` 用来接收你的私聊消息，`im:message.history:readonly` 用来下载图片，以及判断是否已被另一台电脑接管。
+应用会申请三项权限：`im:message:send_as_bot` 用来发消息，`im:message.p2p_msg:readonly` 用来接收你的私聊消息，`im:message:readonly` 用来下载图片，以及判断是否已被另一台电脑接管。
 
 也可以手动配置企业自建应用：添加机器人能力，开通同样的权限，选择「使用长连接接收事件」并订阅 `im.message.receive_v1`。然后在 `~/.paseo/feishu-seance.config.json`（或环境变量 `FEISHU_SEANCE_CONFIG` 指定的文件）里填写 `appId`、`appSecret`、`chatId`，以及可选的 `allowedChatIds`。具体步骤见 README。你手写的文件，插件不会改动或删除。
 

@@ -6,6 +6,10 @@
 
 ## In action
 
+**Connect Feishu by scanning a QR code.** Create a new app or choose one you have. This page also opens when you start a séance before connecting.
+
+![The plugin's Feishu settings page before connecting, with buttons to create a new app or use an existing one](docs/images/connect.png)
+
 **Start a séance from the command palette.** Open the agent you want to take with you and choose "通灵到飞书 (Feishu séance)" under ⌘K.
 
 <img src="docs/images/command-palette.png" alt="Paseo command palette with the 通灵到飞书 (Feishu séance) command in the feishu-seance group" width="560">
@@ -70,7 +74,7 @@ The app asks for these permissions and subscribes to `im.message.receive_v1`:
 | --- | --- |
 | `im:message:send_as_bot` | Sending replies and notifications |
 | `im:message.p2p_msg:readonly` | Receiving what you write to the bot in the private chat |
-| `im:message.history:readonly` | Reading the private chat to see whether another computer took over, and downloading images you send |
+| `im:message:readonly` | Reading the private chat to see whether another computer took over, and downloading images you send |
 
 The credentials are stored in `~/.paseo/feishu-seance.config.json`, readable only by your user.
 

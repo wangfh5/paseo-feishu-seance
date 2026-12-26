@@ -332,6 +332,8 @@ async function forwardToAgent(text: string, imageKeys: string[], messageId: stri
       const res = await larkClient.im.messageResource.get({
         path: { message_id: messageId, file_key: imageKey },
         params: { type: "image" },
+      }).catch((error) => {
+        throw new Error(`从飞书下载图片失败：${plainError(error)}`);
       });
       const tmp = join(tmpdir(), `feishu-seance-${messageId}-${imageKey}`);
       await res.writeFile(tmp);

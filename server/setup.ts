@@ -9,11 +9,12 @@ import { clientOptions, lark, markdownCard, plainError } from "./lark";
 // 扫码连接飞书，以及设置页上的其他操作。凭据写进和手写配置同一个文件，用 ownerOpenId 区分：
 // 没有这一项的就是手写的，插件只读，不覆盖也不删除。
 
-// 单聊里用到的全部权限，每个接口取官方文档列出的可选权限中最窄的一个：
+// 单聊里用到的全部权限，每个接口取官方文档列出的可选权限中最窄的一个。
+// 更窄的 im:message.history:readonly 不能用：扫码的确认页会悄悄丢掉它。
 const SCOPES = [
   "im:message:send_as_bot", // 发消息
   "im:message.p2p_msg:readonly", // 接收用户发给机器人的单聊消息
-  "im:message.history:readonly", // 读单聊历史（让位检查）和下载消息里的图片
+  "im:message:readonly", // 读单聊历史（让位检查）和下载消息里的图片
 ];
 
 const WELCOME = "✅ 飞书已连接，只有你能通过这个机器人操作 agent。\n在 Paseo 里打开一个会话，按 ⌘K 选「通灵到飞书」即可开始。机器人只在通灵期间在线。";

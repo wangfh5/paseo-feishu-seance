@@ -42,7 +42,7 @@ test("a new app: the code shows, credentials are saved, and the first message gi
   assert.equal(options.createOnly, true);
   assert.deepEqual(options.addons, {
     preset: false,
-    scopes: { tenant: ["im:message:send_as_bot", "im:message.p2p_msg:readonly", "im:message.history:readonly"] },
+    scopes: { tenant: ["im:message:send_as_bot", "im:message.p2p_msg:readonly", "im:message:readonly"] },
     events: { items: { tenant: ["im.message.receive_v1"] } },
   });
 

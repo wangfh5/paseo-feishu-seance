@@ -12,7 +12,7 @@ Setup is a QR code. Open the plugin's settings page, press "获取二维码", sc
 
 On a second computer, or with an app you already have, press "选择应用" and choose the app after scanning. Computers running this plugin can share one app when the same Feishu account scans on each. Do not choose an app that Homebot Channels or another program uses: Feishu gives each message to one random connection, so messages would get lost.
 
-The app asks for three permissions: `im:message:send_as_bot` to send, `im:message.p2p_msg:readonly` to receive your private messages, and `im:message.history:readonly` to download images and to see whether another computer took over.
+The app asks for three permissions: `im:message:send_as_bot` to send, `im:message.p2p_msg:readonly` to receive your private messages, and `im:message:readonly` to download images and to see whether another computer took over.
 
 You can also set up a self-built app by hand, with the bot capability, the same permissions, and long connection as the way to receive `im.message.receive_v1`. Put `appId`, `appSecret`, `chatId` and optionally `allowedChatIds` in `~/.paseo/feishu-seance.config.json`, or in the file that `FEISHU_SEANCE_CONFIG` names. The README has the steps. The plugin never changes or deletes a file you wrote.
 
