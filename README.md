@@ -6,6 +6,10 @@
 
 ## In action
 
+**Connect Feishu by scanning a QR code.** Create a new app or choose one you have. This page also opens when you start a séance before connecting.
+
+![The plugin's Feishu settings page before connecting, with buttons to create a new app or use an existing one](docs/images/connect.png)
+
 **Start a séance from the command palette.** Open the agent you want to take with you and choose "通灵到飞书 (Feishu séance)" under ⌘K.
 
 <img src="docs/images/command-palette.png" alt="Paseo command palette with the 通灵到飞书 (Feishu séance) command in the feishu-seance group" width="560">
@@ -29,27 +33,15 @@ Screenshots captured from the Paseo desktop app and Feishu on macOS.
 - **降灵 / Channel**: **⌘K** → "通灵到飞书 (Feishu séance)" channels the focused agent. No window opens; the bot confirms in Feishu, and a "通灵中" pill appears above that session's composer. The pill shows up **only** on the channeled session — it is the occupancy indicator and one-tap 归位 (unbind). Unbound sessions carry no UI at all.
 - **Outbound**: assistant messages are accumulated per turn and pushed to Feishu as a Card JSON 2.0 markdown card when the turn completes. Permission requests and turn failures are pushed as notifications.
 - **Inbound**: plain text, images, and rich-text/image-mixed (`post`) messages sent to the bot are forwarded to the channeled agent via `send(text, { images })`. A message arriving mid-turn **interrupts** the running turn (same semantics as typing in the desktop client; client-side queueing is a UI feature the plugin bypasses). `/status` reports the current channel.
-- **Dry-run mode**: without a Feishu config file, everything works except actual delivery — outbound messages go to the plugin log (`paseo plugin logs feishu-seance`).
+- **Setup by QR code**: the plugin's settings page connects a Feishu app when you scan a code. Starting a séance before that opens the page instead.
 
 ## Security model (read this)
 
 The bot is a **remote prompt channel into your machine**. Anyone whose messages reach the bot can drive the channeled agent with the agent's own permissions.
 
-- Inbound messages are accepted only from `allowedChatIds` in the config. Keep it to your own private chat with the bot.
-- Paseo plugin backend code runs unsandboxed on the daemon machine. `appSecret` never leaves the daemon side.
-
-## Feishu app setup
-
-You need a self-built (企业自建) Feishu app:
-
-1. [open.feishu.cn](https://open.feishu.cn) → Developer console → create an enterprise self-built app. Note the **App ID** and **App Secret**.
-2. Add the **Bot** capability.
-3. Permissions: `im:message`, `im:message:send_as_bot`.
-4. Event subscription: choose **long connection** (使用长连接接收事件) — no public webhook needed — and subscribe to `im.message.receive_v1`.
-5. Create a version and publish (may require tenant admin approval).
-6. In the Feishu client, open a private chat with the bot and send any message once.
-
-The `chatId` of that private chat is not shown in the client UI. Bootstrap trick: set `chatId` to a dummy value, reload the plugin, start a séance (the long connection is only held while channeled), send the bot a message, and read the real `oc_...` id from `paseo plugin logs feishu-seance` (`rejected message from non-whitelisted chat: oc_...`).
+- An app connected by scanning takes messages only from the person who scanned, in their private chat with the bot.
+- With a config file you wrote yourself, inbound messages are accepted only from `allowedChatIds` in the config. Keep it to your own private chat with the bot.
+- Paseo plugin backend code runs unsandboxed on the daemon machine. `appSecret` never leaves the daemon side: it is not sent to the Paseo app or written to the log.
 
 ## Install
 
@@ -66,6 +58,39 @@ npm run typecheck
 paseo plugin add /absolute/path/to/paseo-feishu-seance
 ```
 
+## Connect to Feishu
+
+1. Open **Settings → Plugins → Feishu séance**, or press **⌘K** → "通灵到飞书 (Feishu séance)" on any agent, which opens the same page while nothing is connected.
+2. Press **获取二维码**, scan the code with Feishu on your phone and confirm the new app. On the phone itself, open the link below the code instead.
+3. The bot sends you a message, and the page shows **已连接**. No reload is needed. Only you, who scanned, can use the bot.
+
+The page also sends a test message and disconnects. **断开** ends a running séance and deletes the credentials from this computer; the app stays in Feishu and can be connected again.
+
+**A second computer, or an app you already have:** press **选择应用** instead, scan, and choose the app. Computers running this plugin can share one app when the same Feishu account scans on each, see [Multiple daemons](#multiple-daemons). Do not choose an app that Homebot Channels or another program uses: Feishu gives each message to one random connection, so messages would get lost. If the bot writes to you but never answers during a séance, open the app in the developer console and set event subscription to **long connection** (使用长连接接收事件); scanning cannot change that.
+
+The app asks for these permissions and subscribes to `im.message.receive_v1`:
+
+| Permission | Used for |
+| --- | --- |
+| `im:message:send_as_bot` | Sending replies and notifications |
+| `im:message.p2p_msg:readonly` | Receiving what you write to the bot in the private chat |
+| `im:message:readonly` | Reading the private chat to see whether another computer took over, and downloading images you send |
+
+The credentials are stored in `~/.paseo/feishu-seance.config.json`, readable only by your user.
+
+### Manual setup
+
+If scanning does not work for you, for example because your organization does not allow it, set up a self-built (企业自建) Feishu app by hand:
+
+1. [open.feishu.cn](https://open.feishu.cn) → Developer console → create an enterprise self-built app. Note the **App ID** and **App Secret**.
+2. Add the **Bot** capability.
+3. Permissions: the three in the table above.
+4. Event subscription: choose **long connection** (使用长连接接收事件) — no public webhook needed — and subscribe to `im.message.receive_v1`.
+5. Create a version and publish (may require tenant admin approval).
+6. In the Feishu client, open a private chat with the bot and send any message once.
+
+The `chatId` of that private chat is not shown in the client UI. Bootstrap trick: set `chatId` to a dummy value, reload the plugin, start a séance (the long connection is only held while channeled), send the bot a message, and read the real `oc_...` id from `paseo plugin logs feishu-seance` (`rejected message from non-whitelisted chat: oc_...`).
+
 Then create `~/.paseo/feishu-seance.config.json` from [feishu-seance.config.example.json](feishu-seance.config.example.json) (the legacy name `feishu-relay.config.json` is still read as a fallback):
 
 | Field | Meaning |
@@ -74,7 +99,11 @@ Then create `~/.paseo/feishu-seance.config.json` from [feishu-seance.config.exam
 | `chatId` | Outbound target chat (your private chat with the bot) |
 | `allowedChatIds` | Inbound whitelist; defaults to `[chatId]` |
 
-Only a missing file starts the plugin in dry-run mode. If the file is unreadable, malformed, or missing a required string, startup reports the path and the problem. Check that `allowedChatIds` is an array of non-empty strings. Omit it to accept the target chat only, or set it to `[]` to reject all inbound messages. Correct any errors before reloading.
+Set `FEISHU_SEANCE_CONFIG` to use another path.
+
+A config file always wins over scanning: the settings page then shows the connection but never changes or deletes your file. To switch to scanning, move the file away and reload the plugin.
+
+Without a file the plugin starts unconnected. If the file is unreadable, malformed, or missing a required string, startup reports the path and the problem. Check that `allowedChatIds` is an array of non-empty strings. Omit it to accept the target chat only, or set it to `[]` to reject all inbound messages. Correct any errors before reloading.
 
 Reload after changing the config: `paseo plugin reload feishu-seance`.
 
@@ -105,7 +134,7 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 
 ## Tests
 
-Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 22.18+ to check the command handlers offline.
+Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 22.18+ to check the command handlers and the Feishu setup offline.
 
 ## Dev notes (battle scars)
 

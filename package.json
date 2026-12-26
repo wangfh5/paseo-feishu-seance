@@ -4,13 +4,13 @@
   "description": "Hold a séance for a running Paseo agent — channel it into a Feishu (Lark) bot and keep talking from your phone.",
   "license": "MIT",
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test --test-force-exit tests/*.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.8.0",
-    "@getpaseo/plugin": "0.8.0",
-    "@getpaseo/protocol": "0.8.0",
+    "@getpaseo/client": "0.14.0",
+    "@getpaseo/plugin": "0.14.0",
+    "@getpaseo/protocol": "0.14.0",
     "@tanstack/react-query": "^5.90.11",
     "@types/react": "~19.2.0",
     "react": "19.1.0",
@@ -19,6 +19,7 @@
     "zod": "^4.4.3"
   },
   "dependencies": {
-    "@larksuiteoapi/node-sdk": "^1.73.1"
+    "@larksuiteoapi/node-sdk": "^1.73.1",
+    "qrcode": "1.5.4"
   }
 }

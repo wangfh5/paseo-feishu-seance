@@ -14,7 +14,7 @@ test("prefer the explicit path, then current filename, then existing legacy file
   assert.equal(resolveConfigPath(undefined, path, legacy, () => false), path);
 });
 
-test("only a missing file enables dry-run", () => {
+test("only a missing file means not connected", () => {
   const fail = code => loadFeishuConfig(path, () => { throw Object.assign(new Error("secret-42"), { code }); });
   assert.equal(fail("ENOENT"), null);
   for (const code of ["EACCES", "EISDIR", "EIO"]) {
