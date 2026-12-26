@@ -12,7 +12,7 @@
 
 **Start a séance from the command palette.** Open the agent you want to take with you and choose "通灵到飞书 (Feishu séance)" under ⌘K.
 
-<img src="docs/images/command-palette.png" alt="Paseo command palette with the 通灵到飞书 (Feishu séance) command in the feishu-seance group" width="560">
+<img src="docs/images/command-palette.png" alt="Paseo command palette after searching for 飞书, with the 通灵到飞书 (Feishu séance) command" width="560">
 
 **Keep talking from Feishu.** The bot announces each séance and 归位 in your private chat. Messages you send it go to the agent as prompts, and the agent's reply comes back as a Markdown card.
 
@@ -26,7 +26,7 @@
 
 <img src="docs/images/composer-pill.png" alt="The 通灵中 composer pill with its 通灵中，点击归位 tooltip" width="480">
 
-Screenshots captured from the Paseo desktop app and Feishu on macOS.
+Screenshots captured from the Paseo web app and Feishu on macOS.
 
 ## What it does
 
