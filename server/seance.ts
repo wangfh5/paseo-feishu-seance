@@ -11,7 +11,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type * as Lark from "@larksuiteoapi/node-sdk";
 import { loadFeishuConfig, resolveConfigPath, type ReadyConfig } from "./config";
-import { clientOptions, lark, markdownCard, plainError, silent } from "./lark";
+import { clientOptions, lark, markdownCard, plainError, silent, withoutImages } from "./lark";
 import { createSetup } from "./setup";
 import { feishuConnect, feishuStatus, seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
@@ -92,14 +92,16 @@ function saveState() {
 
 async function sendToFeishu(text: string): Promise<void> {
   if (!larkClient || !config) return;
+  const client = larkClient;
+  const { chatId } = config;
+  const send = (msg_type: string, content: string) =>
+    client.im.message.create({ params: { receive_id_type: "chat_id" }, data: { receive_id: chatId, msg_type, content } });
   try {
-    await larkClient.im.message.create({
-      params: { receive_id_type: "chat_id" },
-      data: {
-        receive_id: config.chatId,
-        msg_type: "interactive",
-        content: markdownCard(text),
-      },
+    await send("interactive", markdownCard(text)).catch((error) => {
+      // 没连上飞书时重发也没用；飞书拒收卡片（格式不支持、太长等）时改发纯文本，别让回复无声消失
+      if (!error?.response) throw error;
+      console.error("[feishu-seance] card refused, sending plain text:", plainError(error));
+      return send("text", JSON.stringify({ text: withoutImages(text) }));
     });
   } catch (error) {
     console.error("[feishu-seance] feishu send failed:", plainError(error));

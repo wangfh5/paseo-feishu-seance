@@ -130,6 +130,7 @@ You can install the plugin on several daemons with the same bot. Feishu's long c
 - The bot is offline while nothing is channeled (the long connection is only held during a séance): messages sent then, including `/help` and `/status`, get no reply.
 - Feishu's long connection is at-least-once: events not acked (e.g. while the plugin was wedged) are redelivered later. The plugin drops repeats by `message_id`, but only in memory: after a reload or restart, a message handled before it can still arrive again, and a stale unhandled one can arrive as a fresh prompt.
 - Permission requests are push-only; approval still requires the desktop client.
+- Images in a reply are not sent: a local one shows as `[图片]`, a web one as a link. If Feishu refuses a card, for example because it is too long or has too many tables, the reply arrives as plain text instead.
 - Tool calls are counted, not detailed; very long replies are not split.
 
 ## Tests
