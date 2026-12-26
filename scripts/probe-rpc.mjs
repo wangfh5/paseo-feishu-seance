@@ -1,5 +1,5 @@
 // 端到端验证：不走 UI，直接用 plugin.rpc.invoke.request 调 relay.bind，
-// 再触发一轮对话，验证 daemon 侧的 timeline 订阅与（dry-run）转发。
+// 再触发一轮对话，验证 daemon 侧的 timeline 订阅与转发（需要已连接飞书）。
 import { DaemonClient } from "../node_modules/@getpaseo/client/dist/daemon-client.js";
 
 const client = new DaemonClient({ url: "ws://127.0.0.1:6767/ws", clientId: "feishu-seance-probe", clientType: "cli" });

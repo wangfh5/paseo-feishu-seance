@@ -1,9 +1,16 @@
-type Config = {
+export type Config = {
   appId: string;
   appSecret: string;
-  chatId: string;
+  /** 出站消息发到这个会话（与机器人的私聊）。扫码连接要等第一条消息发出后才有 */
+  chatId?: string;
+  /** 只接受这些 chat_id 的入站消息；缺省时只接受 chatId 本身 */
   allowedChatIds?: string[];
+  brand?: "lark";
+  /** 扫码的人，只有这个人能操作 agent。手写的配置没有这一项 */
+  ownerOpenId?: string;
 };
+/** 能用来通灵的配置 */
+export type ReadyConfig = Config & { chatId: string };
 
 export function resolveConfigPath(
   override: string | undefined, current: string, legacy: string, exists: (path: string) => boolean,
@@ -32,6 +39,7 @@ export function loadFeishuConfig(path: string, read: () => unknown): Config | nu
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid("expected an object");
   const fields = raw as Record<string, unknown>;
   for (const key of ["appId", "appSecret", "chatId"]) {
+    if (key === "chatId" && fields.chatId === undefined && nonempty(fields.ownerOpenId)) continue;
     if (!nonempty(fields[key])) throw invalid(`${key} must be a non-empty string`);
   }
   const list = fields.allowedChatIds;

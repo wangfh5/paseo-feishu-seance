@@ -10,8 +10,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type * as Lark from "@larksuiteoapi/node-sdk";
-import { loadFeishuConfig, resolveConfigPath } from "./config";
-import { seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
+import { loadFeishuConfig, resolveConfigPath, type ReadyConfig } from "./config";
+import { clientOptions, lark, markdownCard, plainError, silent } from "./lark";
+import { createSetup } from "./setup";
+import { feishuConnect, feishuStatus, seanceBind, seanceStatus, seanceUnbind, type SeanceBinding } from "../shared/seance";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 // 从插件 SDK 的订阅回调推出事件类型，避免运行时安装 @getpaseo/client
@@ -20,31 +22,9 @@ type PaseoAgentTimelineEvent = ListenerArg<ReturnType<PaseoApi["agents"]["ref"]>
 type PaseoAgentUpdate = ListenerArg<PaseoApi["agents"]["subscribe"]>;
 type PaseoWorkspaceUpdate = ListenerArg<PaseoApi["workspaces"]["subscribe"]>;
 
-// Paseo 把 lark SDK 一起打进服务端 bundle，并在没有 __dirname 的作用域里求值；
-// SDK 加载时会用 __dirname 找自己的 package.json 拼 User-Agent（找不到记为 unknown）。
-// 所以先放一个占位值，再惰性 require（esbuild 会把这个 require 一起打包）。
-type LarkModule = typeof Lark;
-let LarkSdk: LarkModule | null = null;
-function loadLark(): LarkModule {
-  if (!LarkSdk) {
-    (globalThis as { __dirname?: string }).__dirname ??= "/";
-    LarkSdk = require("@larksuiteoapi/node-sdk") as LarkModule;
-  }
-  return LarkSdk;
-}
-
-interface FeishuConfig {
-  appId: string;
-  appSecret: string;
-  /** 出站消息发到这个会话（私聊机器人时就是与机器人的会话 id） */
-  chatId: string;
-  /** 只接受这些 chat_id 的入站消息；缺省时只接受 chatId 本身 */
-  allowedChatIds?: string[];
-}
-
 // 配置默认放 ~/.paseo/feishu-seance.config.json（插件子进程 cwd 是 "/"，不能用相对路径），
 // 旧名 feishu-relay.config.json 兜底兼容；也可用 FEISHU_SEANCE_CONFIG 指到别处。
-// 没有配置时进入 dry-run：出站消息只写插件日志，入站长连接不启动。
+// 没有配置时不能通灵，客户端会打开设置页引导连接（见 setup.ts）。
 const dataDir = join(homedir(), ".paseo");
 const legacyConfigPath = join(dataDir, "feishu-relay.config.json");
 const configPath = resolveConfigPath(
@@ -52,11 +32,9 @@ const configPath = resolveConfigPath(
 );
 const statePath = join(dirname(configPath), "feishu-seance.state.json");
 
-let config: FeishuConfig | null = null;
-type LarkClient = InstanceType<LarkModule["Client"]>;
-type LarkWSClient = InstanceType<LarkModule["WSClient"]>;
-let larkClient: LarkClient | null = null;
-let wsClient: LarkWSClient | null = null;
+let config: ReadyConfig | null = null;
+let larkClient: Lark.Client | null = null;
+let wsClient: Lark.WSClient | null = null;
 let paseoApi: PaseoApi | null = null;
 // announceId / announcedAt：本机降灵公告的 message_id 和发送时间（毫秒），用于判断是否已被别处的降灵取代。
 // 升级前留下的绑定没有这两项，不参与让位判断。
@@ -113,27 +91,18 @@ function saveState() {
 }
 
 async function sendToFeishu(text: string): Promise<void> {
-  if (!larkClient || !config) {
-    log("[dry-run] would send to feishu:", text.slice(0, 500));
-    return;
-  }
+  if (!larkClient || !config) return;
   try {
-    // Card JSON 2.0 的 markdown 组件，支持面比 lark_md 宽得多（社区实现的事实标准）
-    const card = {
-      schema: "2.0",
-      config: { wide_screen_mode: true },
-      body: { elements: [{ tag: "markdown", content: text }] },
-    };
     await larkClient.im.message.create({
       params: { receive_id_type: "chat_id" },
       data: {
         receive_id: config.chatId,
         msg_type: "interactive",
-        content: JSON.stringify(card),
+        content: markdownCard(text),
       },
     });
   } catch (error) {
-    console.error("[feishu-seance] feishu send failed:", error);
+    console.error("[feishu-seance] feishu send failed:", plainError(error));
   }
 }
 
@@ -141,10 +110,7 @@ async function sendToFeishu(text: string): Promise<void> {
 // 只有文本公告能被其他 daemon 可靠认出来。
 async function announceSeance(title: string): Promise<{ id: string; at: string } | null> {
   const text = `${ANNOUNCE_PREFIX}${title}`;
-  if (!larkClient || !config) {
-    log("[dry-run] would announce:", text);
-    return null;
-  }
+  if (!larkClient || !config) return null;
   try {
     const res = await larkClient.im.message.create({
       params: { receive_id_type: "chat_id" },
@@ -154,7 +120,7 @@ async function announceSeance(title: string): Promise<{ id: string; at: string }
     const at = res.data?.create_time;
     return id && at ? { id, at } : null;
   } catch (error) {
-    console.error("[feishu-seance] feishu announce failed:", error);
+    console.error("[feishu-seance] feishu announce failed:", plainError(error));
     return null;
   }
 }
@@ -275,6 +241,8 @@ function releaseBinding(reason?: string): boolean {
   if (!binding) return false;
   unsubscribeTimeline?.();
   unsubscribeTimeline = null;
+  // 没发完的正文不留给下一次通灵
+  takeTurnText();
   binding = null;
   ownershipCheckedFrom = null;
   saveState();
@@ -436,6 +404,7 @@ async function onFeishuMessage(data: {
   try {
     const message = data.message;
     const chatId = message?.chat_id;
+    const source = config;
     if (!message || !chatId || !config) return;
     const target = config.chatId;
     const original = binding;
@@ -444,10 +413,16 @@ async function onFeishuMessage(data: {
       log("rejected message from non-whitelisted chat:", chatId);
       return;
     }
+    if (config.ownerOpenId && data.sender?.sender_id?.open_id !== config.ownerOpenId) {
+      log("rejected message from someone other than the owner");
+      return;
+    }
     // 本机若已被别处的降灵取代，这条消息是飞书误投过来的。SDK 要等本函数返回才回确认，
     // 而让位会先断开长连接，确认发不出去，飞书约 15 秒后就会把消息（含图片）重投给仍在线的连接。
     // 所以别改成先确认再断开，也别让用户立刻重发，否则新会话会收到两遍。
     if (await yieldIfSuperseded("；刚才这条消息飞书会自动转投，通常约 20 秒，没看到「✅ 已送达」或命令回复再重发")) return;
+    // 检查期间断开或换了应用
+    if (config !== source) return;
     const msgType = data.message?.message_type;
     const messageId = data.message?.message_id ?? "";
     // 放在让位检查之后：让位的消息没有处理，若很快又在本机降灵，重投过来时还要照常转发
@@ -523,12 +498,7 @@ async function onFeishuMessage(data: {
 // REST 客户端只发消息、不收事件，一直挂着无害
 function ensureLarkClient() {
   if (larkClient || !config) return;
-  const LarkSdk = loadLark();
-  larkClient = new LarkSdk.Client({
-    appId: config.appId,
-    appSecret: config.appSecret,
-    domain: LarkSdk.Domain.Feishu,
-  });
+  larkClient = new (lark().Client)(clientOptions(config));
 }
 
 // 飞书长连接是集群模式：同一 app 有多条连接时，事件随机投递给其中一条，不广播。
@@ -536,14 +506,12 @@ function ensureLarkClient() {
 // 已降灵 daemon 的消息吞掉（两台机器共用同一 bot 时必然踩中）。
 function connectFeishuWs() {
   if (wsClient || !config) return;
-  const LarkSdk = loadLark();
-  const dispatcher = new LarkSdk.EventDispatcher({}).register({
+  const dispatcher = new (lark().EventDispatcher)({ logger: silent }).register({
     "im.message.receive_v1": queueFeishuMessage,
   });
-  wsClient = new LarkSdk.WSClient({
-    appId: config.appId,
-    appSecret: config.appSecret,
-    domain: LarkSdk.Domain.Feishu,
+  wsClient = new (lark().WSClient)({
+    ...clientOptions(config),
+    onError: (error) => console.error("[feishu-seance] feishu websocket failed:", plainError(error)),
   });
   void wsClient.start({ eventDispatcher: dispatcher });
   log("feishu websocket client started");
@@ -568,19 +536,53 @@ function disconnectFeishuWs() {
 
 // 模块加载时初始化一次（插件子进程随 contribute 一起求值）。
 // 有持久化绑定（daemon/插件重启恢复）时立即重连长连接。
-config = loadFeishuConfig(configPath, readConfigFile);
+const saved = loadFeishuConfig(configPath, readConfigFile);
+if (saved?.chatId) config = saved as ReadyConfig;
 ensureLarkClient();
 loadState();
+if (binding && !config) {
+  binding = null;
+  saveState();
+}
 if (binding) connectFeishuWs();
-if (!config) log("no config found, running in dry-run mode; expected at", configPath);
+if (!config) log("Feishu is not connected yet; expected a config at", configPath);
+
+const setup = createSetup({ path: configPath, saved, use: useConfig });
+
+// 连接或断开。正在进行的通灵先用旧应用归位，再换。
+function useConfig(next: ReadyConfig | null) {
+  releaseBinding("飞书已断开");
+  config = next;
+  larkClient = null;
+  ensureLarkClient();
+}
+
+export function handleFeishuStatus(): RpcOutput<typeof feishuStatus> {
+  return { ...setup.status(), configPath, seance: binding && (binding.title ?? binding.agentId) };
+}
+
+async function attempt(action: () => void | Promise<void>): Promise<{ error?: string }> {
+  try {
+    await action();
+    return {};
+  } catch (error) {
+    return { error: plainError(error) };
+  }
+}
+
+export const handleFeishuConnect = ({ existing }: RpcInput<typeof feishuConnect>) => attempt(() => setup.start(existing));
+export const handleFeishuCancel = () => attempt(setup.cancel);
+export const handleFeishuTest = () => attempt(setup.test);
+export const handleFeishuDisconnect = () => attempt(setup.disconnect);
 
 export function handleBind(
   input: RpcInput<typeof seanceBind>,
   { paseo }: PluginHandlerContext,
 ): RpcOutput<typeof seanceBind> {
   ensureSession(paseo);
+  if (!config) return { ok: false, configured: false };
   activateBinding(input);
-  return { ok: true, configured: config !== null };
+  return { ok: true, configured: true };
 }
 
 // Leave the current subscription in place until the new agent is ready and still eligible.
@@ -661,6 +663,7 @@ export function handleStatus(
 }
 
 export function shutdownSeance() {
+  setup.cancel();
   unsubscribeTimeline?.();
   unsubscribeTimeline = null;
   unsubscribeDirectory?.();
