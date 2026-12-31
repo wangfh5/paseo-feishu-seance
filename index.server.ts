@@ -1,4 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { withLastingPaseo } from "./server/lasting-paseo";
 import {
   handleBind,
   handleFeishuCancel,
@@ -21,7 +22,8 @@ import {
   seanceUnbind,
 } from "./shared/seance";
 
-export default function contribute(server: PluginServerContext) {
+export default function contribute(host: PluginServerContext) {
+  const server = withLastingPaseo(host);
   server.handle(seanceBind, handleBind);
   server.handle(seanceUnbind, handleUnbind);
   server.handle(seanceStatus, handleStatus);
