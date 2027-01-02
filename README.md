@@ -2,7 +2,7 @@
 
 **Hold a séance for a running [Paseo](https://paseo.sh) agent.** One keystroke channels the session you are watching into a Feishu (Lark) bot — the agent's spirit descends into the chat (降灵), and you keep the conversation going from your phone while away from your desk. Its replies arrive in Feishu as rendered Markdown cards; messages you send the bot possess the session as prompts. When you are back, one tap on the composer pill sends the spirit home (归位).
 
-> The Paseo plugin API is experimental. Requires Paseo **0.14.0** or newer; last tested on 0.22.3.
+> The Paseo plugin API is experimental. Requires Paseo **0.14.0** or newer; last tested with Feishu on 0.22.3. On 0.23.2, the command, settings page, pill and session subscriptions were tested in an isolated daemon, without a Feishu chat.
 
 ## In action
 
@@ -144,7 +144,8 @@ Run `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` with Node.js 2
 - `assistant_message` stream events are provider-dependent: some providers send deltas, others cumulative text. Aggregation uses a prefix heuristic (new text starts with the buffered text → replace, else append).
 - Feishu inbound is not just `text`: quoted messages and image+text mixes arrive as `post` (rich-text JSON). Images are downloaded via `im.message.resource` and forwarded base64-encoded.
 - With a live WS client/subscription, the daemon's plugin stop can hang (`Stopping plugin` forever, queueing all later lifecycle commands). The contribution cleanup closes the WS client (`WSClient.close()`, public since lark SDK 1.73) and force-exits the subprocess as a belt-and-braces fallback.
-- Plugin RPCs cannot be invoked from external scripts: the `@getpaseo/client` bundle validates outbound messages against an older embedded protocol schema that lacks `plugin.rpc.invoke.request`.
+- Since Paseo 0.23, the `paseo` an RPC handler receives stops working when the handler returns. Work that outlives the call, such as the séance's subscriptions, uses `server.paseo` instead (`server/lasting-paseo.ts`).
+- Scripts can call the plugin's RPCs with `invokePluginRpc` from `@getpaseo/client`, for example `seance.status`.
 
 Similar projects worth stealing ideas from: [opencode-feishu](https://github.com/NeverMore93/opencode-feishu) (CardKit 2.0 streaming cards, card-button approvals), [pi-feishu-lark](https://github.com/AX1202/pi-feishu-lark), [dsh-bridge](https://github.com/wenbin-wb/dsh-bridge).
 
